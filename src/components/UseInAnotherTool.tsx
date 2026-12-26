@@ -5,9 +5,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowRightLeft, ChevronDown } from "lucide-react";
 import { compatibleTools, setHandoff } from "@/lib/handoff";
-import { CATEGORY_LABELS, CATEGORY_ORDER } from "@/lib/categories";
+import { GROUP_LABELS, groupTools } from "@/lib/categories";
 import { useDismissable } from "@/hooks/useDismissable";
 import type { OutputFile } from "@/lib/types";
+import { useT } from "@/hooks/useT";
 
 export interface UseInAnotherToolProps {
   outputs: OutputFile[];
@@ -17,6 +18,7 @@ export interface UseInAnotherToolProps {
 
 /** Opens the result in another tool directly, skipping the download and re-upload. Renders nothing when no tool fits. */
 export function UseInAnotherTool({ outputs, getFiles }: UseInAnotherToolProps) {
+  const t = useT();
   const pathname = usePathname();
   const currentSlug = pathname.startsWith("/tools/") ? pathname.split("/")[2] : null;
   const [open, setOpen] = useState(false);
@@ -62,7 +64,7 @@ export function UseInAnotherTool({ outputs, getFiles }: UseInAnotherToolProps) {
         className="inline-flex h-11 items-center gap-2 rounded-md border border-border-strong bg-surface px-5 text-sm font-medium text-foreground transition-[color,border-color] duration-150 hover:border-accent hover:text-accent focus-ring"
       >
         <ArrowRightLeft aria-hidden="true" className="h-4 w-4" />
-        Use in another tool
+        {t("Use in another tool")}
         <ChevronDown
           aria-hidden="true"
           className={`h-4 w-4 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
@@ -71,42 +73,35 @@ export function UseInAnotherTool({ outputs, getFiles }: UseInAnotherToolProps) {
       {open && (
         <nav
           id={panelId}
-          aria-label="Tools that can open this result"
+          aria-label={t("Tools that can open this result")}
           style={{ maxHeight: placement.maxHeight }}
-          className={`absolute left-0 z-20 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg border border-border-strong bg-surface p-2 ${
+          className={`animate-result-in absolute left-0 z-20 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg border border-border-strong bg-surface p-2 ${
             placement.above ? "bottom-full mb-1" : "top-full mt-1"
           }`}
         >
-          {CATEGORY_ORDER.map((category) => {
-            const inCategory = tools.filter((tool) => tool.category === category);
-            if (inCategory.length === 0) return null;
-            return (
-              <div key={category} role="group" aria-label={CATEGORY_LABELS[category]}>
-                <p
-                  aria-hidden="true"
-                  className="px-3 pb-1 pt-2 font-mono text-xs font-semibold text-muted-foreground"
-                >
-                  {CATEGORY_LABELS[category]}
-                </p>
-                <ul>
-                  {inCategory.map((tool) => (
-                    <li key={tool.slug}>
-                      <Link
-                        href={`/tools/${tool.slug}`}
-                        onClick={() => {
-                          setHandoff(getFiles());
-                          setOpen(false);
-                        }}
-                        className="flex min-h-11 items-center rounded-md px-3 text-sm text-foreground hover:bg-muted hover:text-accent focus-ring"
-                      >
-                        {tool.title}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            );
-          })}
+          {groupTools(tools).map((section) => (
+            <div key={section.group} role="group" aria-label={t(GROUP_LABELS[section.group])}>
+              <p aria-hidden="true" className="px-3 pb-1 pt-2 font-mono text-xs font-semibold text-muted-foreground">
+                {t(GROUP_LABELS[section.group])}
+              </p>
+              <ul>
+                {section.tools.map((tool) => (
+                  <li key={tool.slug}>
+                    <Link
+                      href={`/tools/${tool.slug}`}
+                      onClick={() => {
+                        setHandoff(getFiles());
+                        setOpen(false);
+                      }}
+                      className="flex min-h-11 items-center rounded-md px-3 text-sm text-foreground hover:bg-muted hover:text-accent focus-ring"
+                    >
+                      {t(tool.title)}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
         </nav>
       )}
     </div>

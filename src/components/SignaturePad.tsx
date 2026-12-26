@@ -2,14 +2,24 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
+import { useT } from "@/hooks/useT";
+import { msg } from "@/lib/i18n";
+
+type Point = { x: number; y: number };
+
+/** What was drawn, kept by the page so the pad can be shown again as it was. */
+export interface SignatureDrawing {
+  strokes: Point[][];
+  ink: string;
+}
 
 export interface SignaturePadProps {
   /** Called after each stroke with a cropped, transparent PNG, or null when the pad is empty. */
-  onChange: (png: Blob | null) => void;
+  onChange: (png: Blob | null, drawing: SignatureDrawing | null) => void;
+  /** Read once, when the pad appears. */
+  initial?: SignatureDrawing | null;
   disabled?: boolean;
 }
-
-type Point = { x: number; y: number };
 
 // Internal drawing resolution; CSS scales it to the container width.
 const PAD_WIDTH = 900;
@@ -20,8 +30,8 @@ const EXPORT_PADDING = 12;
 // Ink colors are part of the signature file, not interface chrome, so they are
 // data here rather than theme tokens.
 const INK_OPTIONS = [
-  { value: "#111827", label: "Black" },
-  { value: "#1d3a8a", label: "Blue" },
+  { value: "#111827", label: msg("Black") },
+  { value: "#1d3a8a", label: msg("Blue") },
 ] as const;
 
 function drawStroke(context: CanvasRenderingContext2D, stroke: Point[]): void {
@@ -45,12 +55,13 @@ function drawStroke(context: CanvasRenderingContext2D, stroke: Point[]): void {
 }
 
 /** A freehand signature pad. Drawing needs a pointer, so the page offers an image upload as the other route. */
-export function SignaturePad({ onChange, disabled }: SignaturePadProps) {
+export function SignaturePad({ onChange, initial, disabled }: SignaturePadProps) {
+  const t = useT();
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const strokes = useRef<Point[][]>([]);
+  const strokes = useRef<Point[][]>(initial?.strokes ?? []);
   const drawing = useRef(false);
-  const [hasInk, setHasInk] = useState(false);
-  const [ink, setInk] = useState<string>(INK_OPTIONS[0].value);
+  const [hasInk, setHasInk] = useState(!!initial);
+  const [ink, setInk] = useState<string>(initial?.ink ?? INK_OPTIONS[0].value);
 
   const redraw = useCallback((color: string) => {
     const canvas = canvasRef.current;
@@ -118,19 +129,19 @@ export function SignaturePad({ onChange, disabled }: SignaturePadProps) {
   async function handlePointerEnd() {
     if (!drawing.current) return;
     drawing.current = false;
-    onChange(await exportPng(ink));
+    onChange(await exportPng(ink), { strokes: strokes.current, ink });
   }
 
   async function handleInkChange(color: string) {
     setInk(color);
-    if (strokes.current.length > 0) onChange(await exportPng(color));
+    if (strokes.current.length > 0) onChange(await exportPng(color), { strokes: strokes.current, ink: color });
   }
 
   function handleClear() {
     strokes.current = [];
     setHasInk(false);
     redraw(ink);
-    onChange(null);
+    onChange(null, null);
   }
 
   return (
@@ -141,7 +152,7 @@ export function SignaturePad({ onChange, disabled }: SignaturePadProps) {
           width={PAD_WIDTH}
           height={PAD_HEIGHT}
           role="img"
-          aria-label="Signature drawing area. Draw with a mouse, finger, or pen. To sign without drawing, upload an image instead."
+          aria-label={t("Signature drawing area. Draw with a mouse, finger, or pen. To sign without drawing, upload an image instead.")}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerEnd}
@@ -153,13 +164,13 @@ export function SignaturePad({ onChange, disabled }: SignaturePadProps) {
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 flex items-center justify-center font-mono text-sm text-paper-foreground"
           >
-            Draw your signature here
+            {t("Draw your signature here")}
           </p>
         )}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <fieldset className="flex items-center gap-4" disabled={disabled}>
-          <legend className="sr-only">Ink color</legend>
+          <legend className="sr-only">{t("Ink color")}</legend>
           {INK_OPTIONS.map((option) => (
             <label key={option.value} className="flex items-center gap-2 text-sm text-foreground">
               <input
@@ -169,12 +180,12 @@ export function SignaturePad({ onChange, disabled }: SignaturePadProps) {
                 onChange={() => handleInkChange(option.value)}
                 className="h-4 w-4 accent-accent"
               />
-              {option.label}
+              {t(option.label)}
             </label>
           ))}
         </fieldset>
         <Button type="button" variant="secondary" size="sm" disabled={disabled || !hasInk} onClick={handleClear}>
-          Clear
+          {t("Clear")}
         </Button>
       </div>
     </div>

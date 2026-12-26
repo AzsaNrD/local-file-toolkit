@@ -94,6 +94,12 @@ export function parsePageRangeGroups(input: string, pageCount: number): ParsePag
   return { ok: true, groups };
 }
 
+/** Every page of the document that is not in the list, in order. */
+export function otherPages(pages: number[], pageCount: number): number[] {
+  const listed = new Set(pages);
+  return Array.from({ length: pageCount }, (_, i) => i + 1).filter((page) => !listed.has(page));
+}
+
 /** Inverse of parsePageRange: a sorted page-number list back to "2,4-5". */
 export function formatPageRange(pages: number[]): string {
   const sorted = [...new Set(pages)].sort((a, b) => a - b);

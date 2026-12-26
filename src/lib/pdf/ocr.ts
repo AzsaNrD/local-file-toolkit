@@ -1,6 +1,6 @@
-import { StandardFonts } from "pdf-lib";
+import { StandardFonts, degrees } from "pdf-lib";
 import { loadPdf, basenameOf, savePdfAsOutputFile } from "./load";
-import { errors, type AppError } from "@/lib/errors";
+import { errors, fromPdfJsError, type AppError } from "@/lib/errors";
 import type { OutputFile } from "@/lib/types";
 import type Tesseract from "tesseract.js";
 import type { PDFPageProxy } from "pdfjs-dist";
@@ -38,18 +38,19 @@ interface RecognizedWord {
  * into the worker is wrapped in this so a stuck job surfaces as a normal
  * error instead of an infinite spinner.
  */
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Timed out")), ms);
+    const settle = (action: () => void) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      action();
+    };
+    const onAbort = () => settle(() => reject(signal?.reason));
+    const timer = setTimeout(() => settle(() => reject(errors.timeout("text recognition stopped responding"))), ms);
+    signal?.addEventListener("abort", onAbort);
     promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (thrown) => {
-        clearTimeout(timer);
-        reject(thrown);
-      },
+      (value) => settle(() => resolve(value)),
+      (thrown) => settle(() => reject(thrown)),
     );
   });
 }
@@ -91,6 +92,7 @@ export async function ocrPdf(
   file: File,
   options: OcrOptions,
   onProgress?: (done: number, total: number) => void,
+  signal?: AbortSignal,
 ): Promise<OcrResult> {
   const bytes = await file.arrayBuffer();
   const loaded = await loadPdf(bytes);
@@ -110,28 +112,37 @@ export async function ocrPdf(
   // `throw` a raw, uncaught error from inside a worker message callback (not
   // a rejected promise) on top of whatever it also does through the normal
   // promise chain below. That throw happens outside any try/catch this
-  // function can wrap, so it always needs an errorHandler, even a no-op
-  // one, or a real failure here (a blocked fetch, a missing file) crashes
-  // the whole page instead of surfacing as this tool's normal error state.
+  // function can wrap, so it always needs an errorHandler, or a real failure
+  // here (a blocked fetch, a missing file) crashes the whole page instead of
+  // surfacing as this tool's normal error state.
   let worker: Tesseract.Worker;
   try {
-    worker = await withTimeout(
-      createWorker(options.language, undefined, {
-        workerPath: "/tesseract/worker.min.js",
-        corePath: "/tesseract/tesseract-core-lstm.wasm.js",
-        langPath: "/tesseract/lang-data",
-        errorHandler: () => {},
-      }),
-      45_000,
-    );
-  } catch {
-    return { ok: false, error: errors.timeout("the OCR engine could not be started in time") };
+    // A failed start is only ever reported to errorHandler; the promise itself then stays pending.
+    let reportFailure: (reason: unknown) => void = () => {};
+    const failure = new Promise<never>((_, reject) => (reportFailure = reject));
+    const starting = createWorker(options.language, undefined, {
+      workerPath: "/tesseract/worker.min.js",
+      corePath: "/tesseract/tesseract-core-lstm.wasm.js",
+      langPath: "/tesseract/lang-data",
+      // The files are compressed but not named .gz, see scripts/copy-pdf-worker.mjs.
+      gzip: false,
+      errorHandler: reportFailure,
+    });
+    failure.catch(() => {});
+    try {
+      worker = await withTimeout(Promise.race([starting, failure]), 45_000, signal);
+    } catch (thrown) {
+      // Cancelled or too slow: an engine that still comes up later must not linger.
+      void starting.then((late) => late.terminate(), () => {});
+      throw thrown;
+    }
+  } catch (thrown) {
+    return { ok: false, error: errors.engineFailed(String(thrown)) };
   }
 
   try {
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
       const pdfPage = pages[pageNumber - 1];
-      const { height: pageHeightPt } = pdfPage.getSize();
 
       const page = await pdf.getPage(pageNumber);
 
@@ -153,7 +164,7 @@ export async function ocrPdf(
       if (!context) throw new Error("2D canvas context unavailable");
       await page.render({ canvasContext: context, viewport, canvas }).promise;
 
-      const { data } = await withTimeout(worker.recognize(canvas, {}, { blocks: true }), 60_000);
+      const { data } = await withTimeout(worker.recognize(canvas, {}, { blocks: true }), 60_000, signal);
       const words = flattenWords(data);
 
       for (const word of words) {
@@ -161,8 +172,8 @@ export async function ocrPdf(
         const heightPt = (word.y1 - word.y0) / RENDER_SCALE;
         if (widthPt <= 0 || heightPt <= 0) continue;
 
-        const x = word.x0 / RENDER_SCALE;
-        const y = pageHeightPt - word.y1 / RENDER_SCALE;
+        // The viewport knows the page's crop and rotation, so scans stored sideways line up too.
+        const [x, y] = viewport.convertToPdfPoint(word.x0, word.y1);
 
         // Font size is picked so the invisible text's own rendered width
         // matches the word's real width, since that (not the height) is
@@ -171,7 +182,7 @@ export async function ocrPdf(
         const fontSize = naturalWidth > 0 ? heightPt * (widthPt / naturalWidth) : heightPt;
 
         try {
-          pdfPage.drawText(word.text, { x, y, size: fontSize, font, opacity: 0 });
+          pdfPage.drawText(word.text, { x, y, size: fontSize, font, opacity: 0, rotate: degrees(page.rotate) });
         } catch {
           // A handful of recognized words can contain characters outside
           // Helvetica's WinAnsi encoding; skipping just that word keeps the
@@ -182,10 +193,11 @@ export async function ocrPdf(
       page.cleanup();
       onProgress?.(pageNumber, pdf.numPages);
     }
-  } catch {
-    return { ok: false, error: errors.timeout("text recognition did not finish for one of the pages") };
+  } catch (thrown) {
+    return { ok: false, error: fromPdfJsError(thrown) };
   } finally {
     await worker.terminate();
+    await pdf.loadingTask.destroy();
   }
 
   const output = await savePdfAsOutputFile(doc, `${basenameOf(file.name)}-ocr.pdf`);

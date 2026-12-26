@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import { getToolBySlug } from "@/lib/tools";
+import { pageTitle } from "@/lib/tools";
 
-export const metadata: Metadata = { title: getToolBySlug("pdf-to-image")?.title };
+export const metadata: Metadata = { title: pageTitle("pdf-to-image") };
 
 export default function ToolLayout({ children }: { children: React.ReactNode }) {
   return children;

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { getToolBySlug } from "@/lib/tools";
 import { convertImage, type ImageFormat } from "@/lib/image/convert";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { ProgressBar } from "@/components/ProgressBar";
@@ -15,6 +15,7 @@ import { useToolRun } from "@/hooks/useToolRun";
 import { useStoredState, isHexColor, oneOf } from "@/hooks/useStoredState";
 import { useThumbnailUrls } from "@/hooks/useThumbnailUrls";
 import type { OutputFile } from "@/lib/types";
+import { useT } from "@/hooks/useT";
 
 const tool = getToolBySlug("convert-image")!;
 
@@ -25,6 +26,7 @@ const FORMAT_OPTIONS: { value: ImageFormat; label: string }[] = [
 ];
 
 export default function ConvertImagePage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const thumbnailUrls = useThumbnailUrls(items);
   const [targetFormat, setTargetFormat] = useStoredState<ImageFormat>("convert-image.format", "image/png", oneOf(FORMAT_OPTIONS.map((option) => option.value)));
@@ -70,12 +72,13 @@ export default function ConvertImagePage() {
   if (run.status === "success") {
     return (
       <ToolShell tool={tool}>
-        <ToolStep title="Result">
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={run.elapsedMs}
             inputSizeBytes={inputSizeBytes}
             zipFilename="converted-images.zip"
+            onEdit={run.reset}
             onReset={handleReset}
           />
         </ToolStep>
@@ -85,13 +88,12 @@ export default function ConvertImagePage() {
 
   return (
     <ToolShell tool={tool} error={run.status === "error" ? run.error : null}>
-      <ToolStep title="Step 1: Files">
+      <ToolStep title={t("Files")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
             multiple={tool.multiple}
             maxFiles={tool.maxFiles}
-            maxFileSizeMB={tool.maxFileSizeMB}
             currentCount={items.length}
             onAccepted={handleAccepted}
             disabled={run.status === "running"}
@@ -109,10 +111,10 @@ export default function ConvertImagePage() {
       </ToolStep>
 
       {items.length > 0 && (
-        <ToolStep title="Step 2: Options">
+        <ToolStep title={t("Options")}>
           <div className="flex flex-col gap-4">
             <Select
-              label="Convert to"
+              label={t("Convert to")}
               options={FORMAT_OPTIONS}
               value={targetFormat}
               onChange={(e) => setTargetFormat(e.target.value as ImageFormat)}
@@ -120,7 +122,7 @@ export default function ConvertImagePage() {
 
             {targetFormat !== "image/png" && (
               <Slider
-                label="Quality"
+                label={t("Quality")}
                 min={0.1}
                 max={1}
                 step={0.05}
@@ -132,7 +134,7 @@ export default function ConvertImagePage() {
 
             {targetFormat === "image/jpeg" && (
               <label className="flex items-center gap-2 text-sm text-foreground">
-                Background colour for transparent areas
+                {t("Background colour for transparent areas")}
                 <input
                   type="color"
                   value={backgroundColor}
@@ -144,25 +146,24 @@ export default function ConvertImagePage() {
 
             {allSameAsTarget && (
               <p className="text-sm text-danger">
-                All selected files are already {FORMAT_OPTIONS.find((f) => f.value === targetFormat)?.label}.
-                Choose a different target format.
+                {t("All selected files are already {label}. Choose a different target format.", { label: FORMAT_OPTIONS.find((f) => f.value === targetFormat)?.label })}
               </p>
             )}
           </div>
         </ToolStep>
       )}
 
-      {run.status === "running" ? (
-        <ToolStep title="Converting">
-          <ProgressBar progress={run.progress} label="Converting images..." />
-        </ToolStep>
-      ) : (
-        items.length > 0 && (
-          <Button type="button" disabled={allSameAsTarget} hint="Every file is already in this format. Pick another one." onClick={handleRun} className="self-start">
-            Convert {items.length} image{items.length === 1 ? "" : "s"}
-          </Button>
-        )
-      )}
+      <ToolAction>
+        {run.status === "running" ? (
+          <ProgressBar progress={run.progress} label={t("Converting images...")} onCancel={run.cancel} />
+        ) : (
+          items.length > 0 && (
+            <Button type="button" disabled={allSameAsTarget} hint={t("Every file is already in this format. Pick another one.")} onClick={handleRun} className="self-start">
+              {t("Convert {itemsCount} image{s}", { itemsCount: items.length, s: items.length === 1 ? "" : "s" })}
+            </Button>
+          )
+        )}
+      </ToolAction>
     </ToolShell>
   );
 }

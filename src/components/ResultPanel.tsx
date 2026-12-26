@@ -1,14 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CircleCheck, Download, FileText, RotateCcw } from "lucide-react";
+import { CircleCheck, Download, FileText, Info, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { formatBytes, formatDuration, formatPercentChange, splitExtension } from "@/lib/format";
+import { toast } from "sonner";
 import { downloadAsZip, triggerDownload } from "@/lib/download";
+import { toAppError } from "@/lib/errors";
 import { Button } from "@/components/ui/Button";
 import { Lightbox } from "@/components/Lightbox";
 import { UseInAnotherTool } from "@/components/UseInAnotherTool";
 import { useOutputPreviews } from "@/hooks/useOutputPreviews";
 import type { OutputFile } from "@/lib/types";
+import { useT } from "@/hooks/useT";
 
 export interface ResultPanelProps {
   outputs: OutputFile[];
@@ -16,6 +19,11 @@ export interface ResultPanelProps {
   /** Total size of the input files, for the size-change summary (PRD 8: shared conventions). */
   inputSizeBytes?: number;
   zipFilename?: string;
+  /** Things the person should know about the result, e.g. a size target that was not reached. */
+  notes?: string[];
+  /** Goes back to the form with the files and choices as they were. Leave it out when a tool has no choices. */
+  onEdit?: () => void;
+  editLabel?: string;
   onReset: () => void;
 }
 
@@ -24,8 +32,12 @@ export function ResultPanel({
   elapsedMs,
   inputSizeBytes,
   zipFilename = "local-file-toolkit-output.zip",
+  notes = [],
+  onEdit,
+  editLabel,
   onReset,
 }: ResultPanelProps) {
+  const t = useT();
   // Keyed by index, not name: within one result set, outputs already have
   // unique names, and the index is stable for the life of this result.
   const [customBases, setCustomBases] = useState<Record<number, string>>({});
@@ -51,19 +63,28 @@ export function ResultPanel({
       ref={panelRef}
       tabIndex={-1}
       role="group"
-      aria-label="Result ready"
+      aria-label={t("Result ready")}
       className="animate-result-in flex flex-col gap-4 outline-none"
     >
       <p className="flex items-center gap-2 font-mono text-sm font-semibold text-foreground">
         <CircleCheck aria-hidden="true" className="h-5 w-5 text-accent" />
-        Done · {outputs.length} file{outputs.length === 1 ? "" : "s"} ready
+        {t("Done · {count} file{s} ready", { count: outputs.length, s: outputs.length === 1 ? "" : "s" })}
       </p>
       {inputSizeBytes !== undefined && (
         <p className="font-mono text-sm tabular-nums text-muted-foreground">
-          {formatBytes(inputSizeBytes)} &rarr; {formatBytes(outputSizeBytes)} (
-          {formatPercentChange(inputSizeBytes, outputSizeBytes)})
+          {formatBytes(inputSizeBytes)} &rarr; {formatBytes(outputSizeBytes)} ({formatPercentChange(inputSizeBytes, outputSizeBytes)})
           {elapsedMs !== null ? ` · ${formatDuration(elapsedMs)}` : ""}
         </p>
+      )}
+      {notes.length > 0 && (
+        <ul className="flex flex-col gap-2 rounded-md border border-border bg-muted p-3 text-sm text-foreground">
+          {notes.map((note) => (
+            <li key={note} className="flex items-start gap-2">
+              <Info aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+              <span className="min-w-0 break-words">{note}</span>
+            </li>
+          ))}
+        </ul>
       )}
       <ul className="flex flex-col gap-2">
         {outputs.map((output, index) => {
@@ -77,7 +98,7 @@ export function ResultPanel({
                 <button
                   type="button"
                   onClick={() => setLightboxIndex(index)}
-                  aria-label={`Enlarge preview for ${output.name}`}
+                  aria-label={t("Enlarge preview for {outputName}", { outputName: output.name })}
                   className="h-11 w-11 shrink-0 overflow-hidden rounded border border-border focus-ring"
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element -- local object/data URL, not a remote/optimizable asset */}
@@ -94,7 +115,7 @@ export function ResultPanel({
                     onChange={(event) =>
                       setCustomBases((current) => ({ ...current, [index]: event.target.value }))
                     }
-                    aria-label={`File name for ${output.name}, before the ${ext} extension`}
+                    aria-label={t("File name for {outputName}, before the {ext} extension", { outputName: output.name, ext })}
                     className="h-11 min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 font-mono text-sm text-foreground focus-ring focus-visible:border-accent"
                   />
                   <span className="shrink-0 font-mono text-sm text-muted-foreground">{ext}</span>
@@ -109,7 +130,7 @@ export function ResultPanel({
                 onClick={() => triggerDownload(output.blob, downloadName(output, index))}
               >
                 <Download aria-hidden="true" className="h-4 w-4" />
-                Download
+                {t("Download")}
               </Button>
             </li>
           );
@@ -124,11 +145,11 @@ export function ResultPanel({
               downloadAsZip(
                 outputs.map((output, index) => ({ name: downloadName(output, index), blob: output.blob })),
                 zipFilename,
-              )
+              ).catch((thrown) => toast.error(toAppError(thrown).message))
             }
           >
             <Download aria-hidden="true" className="h-4 w-4" />
-            Download all as ZIP
+            {t("Download all as ZIP")}
           </Button>
         )}
         <UseInAnotherTool
@@ -140,9 +161,15 @@ export function ResultPanel({
             )
           }
         />
+        {onEdit && (
+          <Button type="button" variant="secondary" onClick={onEdit}>
+            <SlidersHorizontal aria-hidden="true" className="h-4 w-4" />
+            {editLabel ?? t("Change options")}
+          </Button>
+        )}
         <Button type="button" variant="ghost" onClick={onReset}>
           <RotateCcw aria-hidden="true" className="h-4 w-4" />
-          Start over
+          {t("Start over")}
         </Button>
       </div>
       {lightboxIndex !== null && previews[lightboxIndex] && (

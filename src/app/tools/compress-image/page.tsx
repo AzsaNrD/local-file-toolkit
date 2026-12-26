@@ -4,7 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { getToolBySlug } from "@/lib/tools";
 import { compressImage, type CompressMode } from "@/lib/image/compress";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { ProgressBar } from "@/components/ProgressBar";
@@ -16,10 +16,12 @@ import { useToolRun } from "@/hooks/useToolRun";
 import { useStoredState, oneOf } from "@/hooks/useStoredState";
 import { useThumbnailUrls } from "@/hooks/useThumbnailUrls";
 import type { OutputFile } from "@/lib/types";
+import { useT } from "@/hooks/useT";
 
 const tool = getToolBySlug("compress-image")!;
 
 export default function CompressImagePage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const thumbnailUrls = useThumbnailUrls(items);
   const [mode, setMode] = useStoredState<CompressMode>("compress-image.mode", "target-size", oneOf(["target-size", "quality"]));
@@ -42,7 +44,7 @@ export default function CompressImagePage() {
   const inputSizeBytes = items.reduce((sum, item) => sum + item.file.size, 0);
 
   async function handleRun() {
-    await run.run(async (setProgress) => {
+    await run.run(async (setProgress, signal) => {
       const outputs: OutputFile[] = [];
       let skippedCount = 0;
       for (let i = 0; i < items.length; i++) {
@@ -55,16 +57,18 @@ export default function CompressImagePage() {
             maxWidthOrHeight: limitLongestSide ? maxWidthOrHeight : undefined,
           },
           (fileProgress) => setProgress(((i + fileProgress / 100) / items.length) * 100),
+          signal,
         );
         if (!result.ok) throw result.error;
         if (result.result.skipped) skippedCount++;
         outputs.push(result.result.output);
       }
+      signal.throwIfAborted();
       if (skippedCount > 0) {
         toast.info(
           skippedCount === 1
-            ? "One file was already smaller than the target, so it was returned unchanged."
-            : `${skippedCount} files were already smaller than the target, so they were returned unchanged.`,
+            ? t("One file was already smaller than the target, so it was returned unchanged.")
+            : t("{skippedCount} files were already smaller than the target, so they were returned unchanged.", { skippedCount }),
         );
       }
       return outputs;
@@ -79,12 +83,13 @@ export default function CompressImagePage() {
   if (run.status === "success") {
     return (
       <ToolShell tool={tool}>
-        <ToolStep title="Result">
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={run.elapsedMs}
             inputSizeBytes={inputSizeBytes}
             zipFilename="compressed-images.zip"
+            onEdit={run.reset}
             onReset={handleReset}
           />
         </ToolStep>
@@ -94,13 +99,12 @@ export default function CompressImagePage() {
 
   return (
     <ToolShell tool={tool} error={run.status === "error" ? run.error : null}>
-      <ToolStep title="Step 1: Files">
+      <ToolStep title={t("Files")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
             multiple={tool.multiple}
             maxFiles={tool.maxFiles}
-            maxFileSizeMB={tool.maxFileSizeMB}
             currentCount={items.length}
             onAccepted={handleAccepted}
             disabled={run.status === "running"}
@@ -118,10 +122,10 @@ export default function CompressImagePage() {
       </ToolStep>
 
       {items.length > 0 && (
-        <ToolStep title="Step 2: Options">
+        <ToolStep title={t("Options")}>
           <div className="flex flex-col gap-4">
             <fieldset className="flex flex-col gap-2">
-              <legend className="mb-1 text-sm font-medium text-foreground">Compression mode</legend>
+              <legend className="mb-1 text-sm font-medium text-foreground">{t("Compression mode")}</legend>
               <label className="flex items-center gap-2 text-sm text-foreground">
                 <input
                   type="radio"
@@ -130,7 +134,7 @@ export default function CompressImagePage() {
                   onChange={() => setMode("target-size")}
                   className="h-4 w-4 accent-accent"
                 />
-                Target size
+                {t("Target size")}
               </label>
               <label className="flex items-center gap-2 text-sm text-foreground">
                 <input
@@ -140,13 +144,13 @@ export default function CompressImagePage() {
                   onChange={() => setMode("quality")}
                   className="h-4 w-4 accent-accent"
                 />
-                Quality
+                {t("Quality")}
               </label>
             </fieldset>
 
             {mode === "target-size" ? (
               <Input
-                label="Target size (MB)"
+                label={t("Target size (MB)")}
                 type="number"
                 min={0.1}
                 step={0.1}
@@ -155,7 +159,7 @@ export default function CompressImagePage() {
               />
             ) : (
               <Slider
-                label="Quality"
+                label={t("Quality")}
                 min={0.1}
                 max={1}
                 step={0.05}
@@ -172,7 +176,7 @@ export default function CompressImagePage() {
                 onChange={(e) => setLimitLongestSide(e.target.checked)}
                 className="h-4 w-4 accent-accent"
               />
-              Also limit longest side to
+              {t("Also limit longest side to")}
               <input
                 type="number"
                 min={1}
@@ -181,23 +185,23 @@ export default function CompressImagePage() {
                 onChange={(e) => setMaxWidthOrHeight(Math.max(1, Number(e.target.value) || 1))}
                 className="h-9 w-24 rounded-md border border-border-strong bg-surface px-2 font-mono text-sm focus-ring focus-visible:border-accent disabled:opacity-50"
               />
-              pixels
+              {t("pixels")}
             </label>
           </div>
         </ToolStep>
       )}
 
-      {run.status === "running" ? (
-        <ToolStep title="Compressing">
-          <ProgressBar progress={run.progress} label="Compressing images..." />
-        </ToolStep>
-      ) : (
-        items.length > 0 && (
-          <Button type="button" onClick={handleRun} className="self-start">
-            Compress {items.length} image{items.length === 1 ? "" : "s"}
-          </Button>
-        )
-      )}
+      <ToolAction>
+        {run.status === "running" ? (
+          <ProgressBar progress={run.progress} label={t("Compressing images...")} onCancel={run.cancel} />
+        ) : (
+          items.length > 0 && (
+            <Button type="button" onClick={handleRun} className="self-start">
+              {t("Compress {itemsCount} image{s}", { itemsCount: items.length, s: items.length === 1 ? "" : "s" })}
+            </Button>
+          )
+        )}
+      </ToolAction>
     </ToolShell>
   );
 }

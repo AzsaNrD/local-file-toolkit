@@ -1,4 +1,5 @@
 import { PDFDocument } from "pdf-lib";
+import { copyPagesLinked } from "./copy-pages";
 import { basenameOf, loadPdf, savePdfAsOutputFile } from "./load";
 import { errors, type AppError } from "@/lib/errors";
 import type { OutputFile } from "@/lib/types";
@@ -25,15 +26,18 @@ export type SplitResult =
   | { ok: true; outputs: OutputFile[] }
   | { ok: false; error: AppError };
 
+/** A long list of pages would make a file name Windows refuses. */
+const LONGEST_LABEL = 60;
+
 async function extractPages(
   source: PDFDocument,
   pageIndices: number[],
   name: string,
 ): Promise<OutputFile> {
   const out = await PDFDocument.create();
-  const pages = await out.copyPages(source, pageIndices);
+  const pages = await copyPagesLinked(out, source, pageIndices);
   for (const page of pages) out.addPage(page);
-  return savePdfAsOutputFile(out, name);
+  return savePdfAsOutputFile(out, name, { pagesRemoved: true });
 }
 
 /** PRD 8.2: three split modes sharing one source document. */
@@ -66,11 +70,9 @@ export async function splitPdf(
       return { ok: false, error: errors.emptySelection() };
     }
     const indices = options.range.map((n) => n - 1);
-    const output = await extractPages(
-      doc,
-      indices,
-      `${basename}-pages-${options.rangeLabel ?? options.range.join("_")}.pdf`,
-    );
+    const label = options.rangeLabel ?? options.range.join("_");
+    const suffix = label.length > LONGEST_LABEL ? `${options.range.length}-pages` : `pages-${label}`;
+    const output = await extractPages(doc, indices, `${basename}-${suffix}.pdf`);
     onProgress?.(1, 1);
     return { ok: true, outputs: [output] };
   }

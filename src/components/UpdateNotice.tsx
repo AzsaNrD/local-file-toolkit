@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Info } from "lucide-react";
 import type { UpdateCheckResponse } from "@/lib/update-check";
+import { useT } from "@/hooks/useT";
 
 // Shown only in the desktop app (the web version has no version to compare). The check is
 // notify-only and can be turned off here; when it is off, no request is made to GitHub.
@@ -40,6 +41,7 @@ const textButton =
   "inline-flex min-h-11 items-center rounded-md underline underline-offset-2 hover:text-accent focus-ring";
 
 export function UpdateNotice() {
+  const t = useT();
   const [response, setResponse] = useState<UpdateCheckResponse | null>(null);
   const [enabled, setEnabled] = useState(true);
   const [dismissed, setDismissed] = useState("");
@@ -63,10 +65,10 @@ export function UpdateNotice() {
   const showBanner = latest !== null && dismissed !== latest;
 
   let status = `v${response.current}`;
-  if (!enabled) status += " · Update check is off";
-  else if (latest !== null && !showBanner) status += ` · Version ${latest} available`;
-  else if (result?.status === "current") status += " · Up to date";
-  else if (result?.status === "failed") status += " · Could not check for updates";
+  if (!enabled) status += " · " + t("Update check is off");
+  else if (latest !== null && !showBanner) status += " · " + t("Version {latest} available", { latest });
+  else if (result?.status === "current") status += " · " + t("Up to date");
+  else if (result?.status === "failed") status += " · " + t("Could not check for updates");
 
   function toggle() {
     const next = !enabled;
@@ -92,7 +94,7 @@ export function UpdateNotice() {
         >
           <Info aria-hidden="true" className="h-4 w-4 shrink-0 text-accent" />
           <p className="min-w-0 flex-1 basis-56">
-            Version {latest} is available. You have {response.current}.
+            {t("Version {latest} is available. You have {current}.", { latest, current: response.current })}
           </p>
           <a
             href={releaseUrl}
@@ -100,10 +102,10 @@ export function UpdateNotice() {
             rel="noreferrer"
             className="inline-flex h-11 items-center rounded-md border border-border-strong bg-surface px-4 text-sm font-medium text-foreground hover:border-accent hover:text-accent focus-ring"
           >
-            View release
+            {t("View release")}
           </a>
           <button type="button" onClick={dismiss} className={`${textButton} px-2`}>
-            Not now
+            {t("Not now")}
           </button>
         </div>
       )}
@@ -111,11 +113,11 @@ export function UpdateNotice() {
         <span>{status}</span>
         {latest !== null && !showBanner && (
           <a href={releaseUrl} target="_blank" rel="noreferrer" className={textButton}>
-            View release
+            {t("View release")}
           </a>
         )}
         <button type="button" onClick={toggle} className={textButton}>
-          {enabled ? "Turn off update check" : "Turn on update check"}
+          {enabled ? t("Turn off update check") : t("Turn on update check")}
         </button>
       </p>
     </div>

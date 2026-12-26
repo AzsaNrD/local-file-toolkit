@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import { getToolBySlug } from "@/lib/tools";
+import { runBatch } from "@/lib/batch";
 import { ocrPdf, type OcrLanguage } from "@/lib/pdf/ocr";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { ResultPanel } from "@/components/ResultPanel";
@@ -11,49 +12,57 @@ import { ProgressBar } from "@/components/ProgressBar";
 import { Select } from "@/components/ui/Select";
 import { Button } from "@/components/ui/Button";
 import { useToolRun } from "@/hooks/useToolRun";
+import { useStoredState, oneOf } from "@/hooks/useStoredState";
+import { useT } from "@/hooks/useT";
+import { msg, type Msg } from "@/lib/i18n";
 
 const tool = getToolBySlug("ocr-pdf")!;
 
-const LANGUAGE_OPTIONS: { value: OcrLanguage; label: string }[] = [
-  { value: "eng", label: "English" },
-  { value: "ind", label: "Indonesian" },
+const LANGUAGE_OPTIONS: { value: OcrLanguage; label: Msg | string }[] = [
+  { value: "eng", label: msg("English") },
+  { value: "ind", label: msg("Indonesian") },
   { value: "eng+ind", label: "English + Indonesian" },
 ];
 
 export default function OcrPdfPage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
-  const [language, setLanguage] = useState<OcrLanguage>("eng");
+  const [language, setLanguage] = useStoredState<OcrLanguage>("ocr-pdf.language", "eng", oneOf(LANGUAGE_OPTIONS.map((option) => option.value)));
   const run = useToolRun();
 
-  const file = items[0]?.file ?? null;
+  const files = items.map((item) => item.file);
 
-  function clearFile() {
+  function clearFiles() {
     run.reset();
     setItems([]);
   }
 
+  function handleRemove(id: string) {
+    if (run.status === "error") run.reset();
+    setItems((current) => current.filter((item) => item.id !== id));
+  }
+
   async function handleRun() {
-    if (!file) return;
-    await run.run(async (setProgress) => {
-      const result = await ocrPdf(file, { language }, (done, total) => setProgress((done / total) * 100));
-      if (!result.ok) throw result.error;
-      return [result.output];
+    await run.run((setProgress, signal) => {
+      return runBatch(files, (file, onProgress) => ocrPdf(file, { language }, onProgress, signal), setProgress);
     });
   }
 
   function handleReset() {
-    clearFile();
+    clearFiles();
     run.reset();
   }
 
   if (run.status === "success") {
     return (
       <ToolShell tool={tool}>
-        <ToolStep title="Result">
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={run.elapsedMs}
-            inputSizeBytes={file?.size}
+            inputSizeBytes={files.reduce((sum, file) => sum + file.size, 0)}
+            zipFilename="searchable.zip"
+            onEdit={run.reset}
             onReset={handleReset}
           />
         </ToolStep>
@@ -63,61 +72,56 @@ export default function OcrPdfPage() {
 
   return (
     <ToolShell tool={tool} error={run.status === "error" ? run.error : null}>
-      <ToolStep title="Step 1: File">
+      <ToolStep title={t("Files")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
-            multiple={false}
-            maxFiles={1}
-            maxFileSizeMB={tool.maxFileSizeMB}
+            multiple={tool.multiple}
+            maxFiles={tool.maxFiles}
             currentCount={items.length}
-            onAccepted={(files) => {
+            onAccepted={(added) => {
               if (run.status === "error") run.reset();
-              setItems(files.slice(0, 1).map((f) => ({ id: crypto.randomUUID(), file: f })));
+              setItems((current) => [...current, ...added.map((file) => ({ id: crypto.randomUUID(), file }))]);
             }}
             disabled={run.status === "running"}
           />
-          <FileList items={items} onRemove={clearFile} onClearAll={clearFile} disabled={run.status === "running"} />
+          <FileList items={items} onRemove={handleRemove} onClearAll={clearFiles} disabled={run.status === "running"} />
         </div>
       </ToolStep>
 
-      {file && (
-        <ToolStep title="Step 2: Language">
+      {files.length > 0 && (
+        <ToolStep title={t("Language")}>
           <div className="flex flex-col gap-4">
             <Select
-              label="Text language in the document"
+              label={t("Text language in the document")}
               options={LANGUAGE_OPTIONS}
               value={language}
               onChange={(e) => setLanguage(e.target.value as OcrLanguage)}
             />
             <p className="text-xs text-muted-foreground">
-              Matching the actual language improves recognition accuracy.
+              {t("Matching the actual language improves recognition accuracy.")}
             </p>
             <p className="text-xs text-muted-foreground">
-              The first run downloads a one-time language file (a few MB) from this app&apos;s
-              own server, not a third party, and caches it in your browser. The page stays
-              exactly as it looks now; only a hidden, searchable text layer is added
-              underneath.
+              {t("The first run downloads a one-time language file (a few MB) from this app's own server, not a third party, and caches it in your browser. The page stays exactly as it looks now; only a hidden, searchable text layer is added underneath.")}
             </p>
             <p className="text-xs text-muted-foreground">
-              A page that already has real, selectable text is left as-is: only pages
-              that are just an image (a scan or a photo) get a text layer added.
+              {t("A page that already has real, selectable text is left as-is: only pages that are just an image (a scan or a photo) get a text layer added.")}
             </p>
           </div>
         </ToolStep>
       )}
 
-      {run.status === "running" ? (
-        <ToolStep title="Reading pages">
-          <ProgressBar progress={run.progress} label="Recognizing text... this can take a while for long documents." />
-        </ToolStep>
-      ) : (
-        file && (
-          <Button type="button" onClick={handleRun} className="self-start">
-            Make searchable
-          </Button>
-        )
-      )}
+      <ToolAction>
+        {run.status === "running" ? (
+          <ProgressBar progress={run.progress} label={t("Recognizing text... this can take a while for long documents.")} detail={run.detail} onCancel={run.cancel} />
+        ) : (
+          files.length > 0 && (
+            <Button type="button" onClick={handleRun} className="self-start">
+              {files.length > 1 ? t("Make {filesCount} files searchable", { filesCount: files.length }) : t("Make searchable")}
+            </Button>
+          )
+        )}
+      </ToolAction>
     </ToolShell>
   );
 }

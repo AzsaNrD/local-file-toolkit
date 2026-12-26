@@ -1,3 +1,5 @@
+import { getLanguage } from "./i18n";
+
 const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
 
 export function formatBytes(bytes: number): string {
@@ -39,9 +41,11 @@ export function splitExtension(filename: string): { base: string; ext: string } 
   return { base: filename.slice(0, dot), ext: filename.slice(dot) };
 }
 
-/** e.g. "19 Sep 2026, 14:03", in the browser's own locale (NF6: no network calls). */
+/** e.g. "19 Sep 2026, 14:03", in the browser's own locale when it speaks the chosen language. */
 export function formatDate(date: Date): string {
-  return new Intl.DateTimeFormat(undefined, {
+  const language = getLanguage();
+  const own = typeof navigator !== "undefined" && navigator.language.startsWith(language);
+  return new Intl.DateTimeFormat(own ? undefined : language, {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(date);

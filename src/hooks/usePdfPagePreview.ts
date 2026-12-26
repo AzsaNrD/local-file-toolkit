@@ -17,7 +17,7 @@ interface PreviewState {
  * resolved here because the page count is only known once the file is open.
  * The pdf.js document is opened once per file and reused for every page change.
  */
-export function usePdfPagePreview(file: File | null, pageNumber: number, width = 640) {
+export function usePdfPagePreview(file: File | null, pageNumber: number, width = 1200) {
   const [state, setState] = useState<PreviewState>({ key: "" });
   const loaded = useRef<{ file: File; pdf: PDFDocumentProxy } | null>(null);
   const key = file ? `${file.name}:${file.size}:${file.lastModified}:${pageNumber}` : "";

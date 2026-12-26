@@ -155,6 +155,7 @@ export function convertToPdfWithOffice(
   inputPath: string,
   outputPath: string,
   timeoutMs: number,
+  signal: AbortSignal,
 ): Promise<OfficeOutcome> {
   return runExclusive(() =>
     runOfficeScript(
@@ -162,6 +163,7 @@ export function convertToPdfWithOffice(
       TO_PDF_SCRIPT,
       ["-App", app, "-InputPath", inputPath, "-OutputPath", outputPath],
       timeoutMs,
+      signal,
     ),
   );
 }

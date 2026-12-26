@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { getToolBySlug } from "@/lib/tools";
 import type { PageComparison, PageVerdict } from "@/lib/pdf/compare";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { ProgressBar } from "@/components/ProgressBar";
@@ -11,27 +11,60 @@ import { ResultPanel } from "@/components/ResultPanel";
 import { Lightbox } from "@/components/Lightbox";
 import { Button } from "@/components/ui/Button";
 import { useToolRun } from "@/hooks/useToolRun";
+import { PageImage, Pager, PreviewPane } from "@/components/PagePreview";
+import { usePdfPagePreview } from "@/hooks/usePdfPagePreview";
+import { useT } from "@/hooks/useT";
+import { msg, type Msg } from "@/lib/i18n";
 
 const tool = getToolBySlug("compare-pdf")!;
 
-const VERDICT_TEXT: Record<PageVerdict, string> = {
-  same: "No visible change",
-  changed: "Changed",
-  "size-differs": "Page size is different",
-  "only-original": "Only in the original",
-  "only-revised": "Only in the revised file",
+const VERDICT_TEXT: Record<PageVerdict, Msg> = {
+  same: msg("No visible change"),
+  changed: msg("Changed"),
+  "size-differs": msg("Page size is different"),
+  "only-original": msg("Only in the original"),
+  "only-revised": msg("Only in the revised file"),
 };
 
 export default function ComparePdfPage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const [pages, setPages] = useState<PageComparison[]>([]);
   const [urls, setUrls] = useState<Record<number, string>>({});
   const [zoomed, setZoomed] = useState<number | null>(null);
+  const [page, setPage] = useState(1);
   const run = useToolRun();
+
+  const original = usePdfPagePreview(items[0]?.file ?? null, page);
+  const revised = usePdfPagePreview(items[1]?.file ?? null, page);
+  const preview =
+    items.length === 2 ? (
+      <PreviewPane
+        toolbar={
+          <Pager page={page} pageCount={Math.max(original.pageCount ?? 0, revised.pageCount ?? 0)} onPage={setPage} />
+        }
+      >
+        <div className="grid gap-4 sm:grid-cols-2">
+          {[
+            { label: t("Original"), shown: original },
+            { label: t("Revised"), shown: revised },
+          ].map(({ label, shown }) => (
+            <figure key={label} className="flex min-w-0 flex-col gap-2">
+              <figcaption className="font-mono text-sm text-foreground">{label}</figcaption>
+              {shown.pageCount !== undefined && page > shown.pageCount ? (
+                <p className="text-sm text-muted-foreground">{t("This file ends at page {pageCount}.", { pageCount: shown.pageCount })}</p>
+              ) : (
+                <PageImage url={shown.url} alt={t("{label}, page {page}", { label, page })} loading={shown.loading} failed={shown.failed} />
+              )}
+            </figure>
+          ))}
+        </div>
+      </PreviewPane>
+    ) : undefined;
 
   const labelled = items.map((item, index) => ({
     ...item,
-    meta: index === 0 ? "Original" : "Revised",
+    meta: index === 0 ? t("Original") : t("Revised"),
   }));
 
   useEffect(() => {
@@ -52,6 +85,7 @@ export default function ComparePdfPage() {
     setItems([]);
     setPages([]);
     setZoomed(null);
+    setPage(1);
   }
 
   async function handleRun() {
@@ -71,29 +105,28 @@ export default function ComparePdfPage() {
     const differing = pages.filter((entry) => entry.verdict !== "same");
     return (
       <ToolShell tool={tool}>
-        <ToolStep title="What changed">
+        <ToolStep title={t("What changed")}>
           {differing.length === 0 ? (
             <p className="text-sm text-foreground">
-              No visible differences. All {pages.length} page{pages.length === 1 ? "" : "s"} look the same.
+              {t("No visible differences. All {pagesCount} page{s} look the same.", { pagesCount: pages.length, s: pages.length === 1 ? "" : "s" })}
             </p>
           ) : (
             <div className="flex flex-col gap-4">
               <p className="font-mono text-sm tabular-nums text-muted-foreground">
-                {differing.length} of {pages.length} page{pages.length === 1 ? "" : "s"} differ. The changed
-                areas are marked in red on the revised page.
+                {t("{differingCount} of {pagesCount} page{s} differ. The changed areas are marked in red on the revised page.", { differingCount: differing.length, pagesCount: pages.length, s: pages.length === 1 ? "" : "s" })}
               </p>
               <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {differing.map((entry) => (
                   <li key={entry.page} className="flex flex-col gap-2 rounded-md border border-border bg-surface p-3">
                     <p className="font-mono text-sm text-foreground">
-                      Page {entry.page}: {VERDICT_TEXT[entry.verdict]}
-                      {entry.verdict === "changed" ? ` (${Math.max(1, Math.round(entry.changedShare * 100))}% of the page)` : ""}
+                      {t("Page {page}", { page: entry.page })}: {t(VERDICT_TEXT[entry.verdict])}
+                      {entry.verdict === "changed" && " " + t("({percent}% of the page)", { percent: Math.max(1, Math.round(entry.changedShare * 100)) })}
                     </p>
                     {urls[entry.page] && (
                       <button
                         type="button"
                         onClick={() => setZoomed(entry.page)}
-                        aria-label={`Enlarge the marked page ${entry.page}`}
+                        aria-label={t("Enlarge the marked page {page}", { page: entry.page })}
                         className="overflow-hidden rounded border border-border focus-ring"
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element -- local object URL */}
@@ -106,15 +139,15 @@ export default function ComparePdfPage() {
             </div>
           )}
           {zoomed !== null && urls[zoomed] && (
-            <Lightbox src={urls[zoomed]} alt={`Page ${zoomed} with changes marked`} onClose={() => setZoomed(null)} />
+            <Lightbox src={urls[zoomed]} alt={t("Page {page} with changes marked", { page: zoomed })} onClose={() => setZoomed(null)} />
           )}
         </ToolStep>
-        <ToolStep title="Result">
+        <ToolStep title={t("Result")}>
           {run.outputs.length > 0 ? (
             <ResultPanel outputs={run.outputs} elapsedMs={run.elapsedMs} onReset={handleReset} />
           ) : (
             <Button type="button" variant="secondary" onClick={handleReset} className="self-start">
-              Compare other files
+              {t("Compare other files")}
             </Button>
           )}
         </ToolStep>
@@ -125,17 +158,16 @@ export default function ComparePdfPage() {
   const busy = run.status === "running";
 
   return (
-    <ToolShell tool={tool} error={run.status === "error" ? run.error : null}>
-      <ToolStep title="Step 1: Two files">
+    <ToolShell tool={tool} preview={preview} error={run.status === "error" ? run.error : null}>
+      <ToolStep title={t("Two files")}>
         <div className="flex flex-col gap-4">
           <p className="text-sm text-muted-foreground">
-            Add the original first and the revised version second. The order can be changed in the list.
+            {t("Add the original first and the revised version second. The order can be changed in the list.")}
           </p>
           <FileDropzone
             accept={tool.accept}
             multiple
             maxFiles={2}
-            maxFileSizeMB={tool.maxFileSizeMB}
             currentCount={items.length}
             onAccepted={(files) => {
               if (run.status === "error") run.reset();
@@ -159,17 +191,17 @@ export default function ComparePdfPage() {
         </div>
       </ToolStep>
 
-      {busy ? (
-        <ToolStep title="Comparing">
-          <ProgressBar progress={run.progress} label="Comparing page by page..." />
-        </ToolStep>
-      ) : (
-        items.length > 0 && (
-          <Button type="button" disabled={items.length !== 2} hint="Add exactly 2 PDFs to compare." onClick={handleRun} className="self-start">
-            {items.length === 2 ? "Compare" : "Add one more PDF to compare"}
-          </Button>
-        )
-      )}
+      <ToolAction>
+        {busy ? (
+          <ProgressBar progress={run.progress} label={t("Comparing page by page...")} onCancel={run.cancel} />
+        ) : (
+          items.length > 0 && (
+            <Button type="button" disabled={items.length !== 2} hint={t("Add exactly 2 PDFs to compare.")} onClick={handleRun} className="self-start">
+              {items.length === 2 ? t("Compare") : t("Add one more PDF to compare")}
+            </Button>
+          )
+        )}
+      </ToolAction>
     </ToolShell>
   );
 }

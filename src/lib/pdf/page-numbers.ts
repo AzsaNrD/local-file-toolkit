@@ -1,6 +1,7 @@
-import { rgb, StandardFonts } from "pdf-lib";
+import { StandardFonts } from "pdf-lib";
 import { basenameOf, loadPdf, savePdfAsOutputFile } from "./load";
-import { hexToRgbUnit, resolveAnchor, type PageAnchorPosition } from "./layout";
+import { displayFrame, placeAtAnchor, type PageAnchorPosition } from "./layout";
+import { makeTextStamp } from "./text-stamp";
 import { errors, type AppError } from "@/lib/errors";
 import type { OutputFile } from "@/lib/types";
 
@@ -30,23 +31,18 @@ export async function addPageNumbers(file: File, options: PageNumberOptions): Pr
 
   const pages = doc.getPages();
   const font = await doc.embedFont(StandardFonts.Helvetica);
-  const { r, g, b } = hexToRgbUnit(options.color);
 
-  pages.forEach((page, index) => {
-    if (options.skipFirstPage && index === 0) return;
+  for (const [index, page] of pages.entries()) {
+    if (options.skipFirstPage && index === 0) continue;
     const displayIndex = options.skipFirstPage ? index - 1 : index;
     const pageNumber = options.startAt + displayIndex;
     const text = options.format
       .replace("{n}", String(pageNumber))
       .replace("{total}", String(pages.length));
 
-    const { width: pageWidth, height: pageHeight } = page.getSize();
-    const textWidth = font.widthOfTextAtSize(text, options.fontSize);
-    const textHeight = font.heightAtSize(options.fontSize);
-    const { x, y } = resolveAnchor(options.position, pageWidth, pageHeight, textWidth, textHeight);
-
-    page.drawText(text, { x, y, size: options.fontSize, font, color: rgb(r, g, b) });
-  });
+    const stamp = await makeTextStamp(doc, font, text, options);
+    stamp.draw(page, placeAtAnchor(displayFrame(page), options.position, stamp.width, stamp.height));
+  }
 
   const output = await savePdfAsOutputFile(doc, `${basenameOf(file.name)}-numbered.pdf`);
   return { ok: true, output };

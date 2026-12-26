@@ -3,17 +3,21 @@
 import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { useT } from "@/hooks/useT";
 
 export interface PageThumbnailItem {
   key: number;
   dataUrl: string;
-  label?: string;
 }
 
 export interface PageThumbnailGridProps {
   items: PageThumbnailItem[];
   isSelected?: (key: number) => boolean;
   onSelect?: (key: number) => void;
+  /** "danger" when a marked page goes away, "accent" when it stays. */
+  selectedTone?: "danger" | "accent";
+  /** Shown paler: this page is about to be left out. */
+  isFaded?: (key: number) => boolean;
   /** Live rotation preview in degrees, applied as a CSS transform only. */
   rotation?: (key: number) => number;
   /** Extra content pinned to the top-right of each cell (badges, per-page controls). */
@@ -38,6 +42,8 @@ export function PageThumbnailGrid({
   items,
   isSelected,
   onSelect,
+  selectedTone = "danger",
+  isFaded,
   rotation,
   renderBadge,
   renderActions,
@@ -46,6 +52,7 @@ export function PageThumbnailGrid({
   disabled,
   onThumbnailClick,
 }: PageThumbnailGridProps) {
+  const t = useT();
   const [draggedKey, setDraggedKey] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState("");
   // Cells holding 44px controls need more width than a 3-up grid gives on a phone.
@@ -76,39 +83,39 @@ export function PageThumbnailGrid({
     const [moved] = next.splice(fromIndex, 1);
     next.splice(toIndex, 0, moved);
     onReorder(next);
-    setAnnouncement(`Page ${moved} moved to position ${toIndex + 1} of ${keys.length}`);
+    setAnnouncement(t("Page {moved} moved to position {position} of {count}", { moved, position: toIndex + 1, count: keys.length }));
   }
 
   return (
-    // Capped height with its own scrollbar (PRD 10.2's Files -> Options ->
-    // Action flow needs Options reachable without scrolling past hundreds of
-    // pages first (a 200-page PDF would otherwise push everything below it
-    // off screen).
-    <div className="max-h-[60dvh] overflow-y-auto rounded-md border border-border p-3">
+    // On a phone the steps come after the pages, so a long document scrolls inside its own box
+    // instead of pushing them away. On a wide screen the steps sit beside it and stay in view.
+    <div className="max-h-[60dvh] overflow-y-auto p-1 lg:max-h-none lg:overflow-visible">
       <p role="status" className="sr-only">
         {announcement}
       </p>
       <div
         className={`grid gap-3 ${
-          hasControls ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4" : "grid-cols-3 sm:grid-cols-4 md:grid-cols-5"
+          hasControls
+            ? "grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))]"
+            : "grid-cols-3 sm:grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))]"
         }`}
       >
         {items.map((item, index) => {
           const selected = isSelected?.(item.key) ?? false;
           const degrees = rotation?.(item.key) ?? 0;
-          const frameClassName = `relative flex aspect-[3/4] w-full items-center justify-center overflow-hidden rounded-md border-2 bg-muted focus-ring ${
-            selected ? "border-danger" : "border-border hover:border-accent"
+          const frameClassName = `relative flex aspect-[3/4] w-full items-center justify-center overflow-hidden rounded-md border-2 bg-muted transition-[border-color] duration-150 focus-ring ${
+            selected ? (selectedTone === "danger" ? "border-danger" : "border-accent") : "border-border hover:border-accent"
           } ${onSelect || onThumbnailClick ? "cursor-pointer" : reorderable ? "cursor-grab" : "cursor-default"}`;
           const frameContent = (
             <>
               {/* eslint-disable-next-line @next/next/no-img-element -- local data URL thumbnail, not a remote/optimizable asset */}
               <img
                 src={item.dataUrl}
-                alt={`Page ${item.label ?? item.key}`}
-                className="h-full w-full object-contain transition-transform duration-150"
+                alt={t("Page {page}", { page: item.key })}
+                className={`h-full w-full object-contain transition-[transform,opacity] duration-150 ${isFaded?.(item.key) ? "opacity-40" : ""}`}
                 style={{ transform: `rotate(${degrees}deg)` }}
               />
-              {selected && <div className="absolute inset-0 flex items-center justify-center bg-danger/40" />}
+              {selected && <div className={`animate-fade-in absolute inset-0 ${selectedTone === "danger" ? "bg-danger/40" : "bg-accent/15"}`} />}
               {renderBadge && (
                 <div className="absolute inset-x-0 top-0 flex justify-end p-1">{renderBadge(item.key)}</div>
               )}
@@ -141,7 +148,7 @@ export function PageThumbnailGrid({
                   type="button"
                   disabled={disabled}
                   onClick={() => onThumbnailClick(item.key)}
-                  aria-label={`Enlarge page ${item.label ?? item.key}`}
+                  aria-label={t("Enlarge page {page}", { page: item.key })}
                   className={frameClassName}
                 >
                   {frameContent}
@@ -152,7 +159,7 @@ export function PageThumbnailGrid({
                 // would block pointer events on those nested controls too.
                 <div className={frameClassName}>{frameContent}</div>
               )}
-              <span className="font-mono text-xs tabular-nums text-muted-foreground">{item.label ?? item.key}</span>
+              <span className="font-mono text-xs tabular-nums text-muted-foreground">{item.key}</span>
               {(reorderable || renderActions) && (
                 <div className="flex items-center">
                   {reorderable && (
@@ -163,7 +170,7 @@ export function PageThumbnailGrid({
                         size="sm"
                         disabled={disabled}
                         aria-disabled={index === 0 || undefined}
-                        aria-label={`Move page ${item.label ?? item.key} earlier`}
+                        aria-label={t("Move page {page} earlier", { page: item.key })}
                         onClick={() => moveKey(item.key, -1)}
                         className={`w-11 px-0 ${index === 0 ? "opacity-40" : ""}`}
                       >
@@ -175,7 +182,7 @@ export function PageThumbnailGrid({
                         size="sm"
                         disabled={disabled}
                         aria-disabled={index === items.length - 1 || undefined}
-                        aria-label={`Move page ${item.label ?? item.key} later`}
+                        aria-label={t("Move page {page} later", { page: item.key })}
                         onClick={() => moveKey(item.key, 1)}
                         className={`w-11 px-0 ${index === items.length - 1 ? "opacity-40" : ""}`}
                       >

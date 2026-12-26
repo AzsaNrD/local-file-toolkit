@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { getToolBySlug } from "@/lib/tools";
+import { runBatch } from "@/lib/batch";
 import { addPageNumbers } from "@/lib/pdf/page-numbers";
 import type { PageAnchorPosition } from "@/lib/pdf/layout";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { ResultPanel } from "@/components/ResultPanel";
@@ -15,19 +16,24 @@ import { Slider } from "@/components/ui/Slider";
 import { Button } from "@/components/ui/Button";
 import { useToolRun } from "@/hooks/useToolRun";
 import { useStoredState, isHexColor, oneOf } from "@/hooks/useStoredState";
+import { PageImage, Pager, PreviewPane } from "@/components/PagePreview";
+import { useResultPreview } from "@/hooks/useResultPreview";
+import { useT } from "@/hooks/useT";
+import { msg, type Msg } from "@/lib/i18n";
 
 const tool = getToolBySlug("page-numbers")!;
 
-const POSITION_OPTIONS: { value: PageAnchorPosition; label: string }[] = [
-  { value: "bottom-center", label: "Bottom center" },
-  { value: "bottom-left", label: "Bottom left" },
-  { value: "bottom-right", label: "Bottom right" },
-  { value: "top-center", label: "Top center" },
-  { value: "top-left", label: "Top left" },
-  { value: "top-right", label: "Top right" },
+const POSITION_OPTIONS: { value: PageAnchorPosition; label: Msg }[] = [
+  { value: "bottom-center", label: msg("Bottom center") },
+  { value: "bottom-left", label: msg("Bottom left") },
+  { value: "bottom-right", label: msg("Bottom right") },
+  { value: "top-center", label: msg("Top center") },
+  { value: "top-left", label: msg("Top left") },
+  { value: "top-right", label: msg("Top right") },
 ];
 
 export default function PageNumbersPage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const [position, setPosition] = useStoredState<PageAnchorPosition>("page-numbers.position", "bottom-center", oneOf(POSITION_OPTIONS.map((option) => option.value)));
   const [format, setFormat] = useStoredState("page-numbers.format", "{n}");
@@ -35,45 +41,71 @@ export default function PageNumbersPage() {
   const [color, setColor] = useStoredState("page-numbers.color", "#000000", isHexColor);
   const [startAt, setStartAt] = useStoredState("page-numbers.start", 1);
   const [skipFirstPage, setSkipFirstPage] = useStoredState("page-numbers.skip", false);
+  const [page, setPage] = useState(1);
   const run = useToolRun();
 
-  const file = items[0]?.file ?? null;
-  const canRun = !!file && format.includes("{n}");
+  const files = items.map((item) => item.file);
+  const canRun = files.length > 0 && format.includes("{n}");
 
-  function clearFile() {
+  function clearFiles() {
     run.reset();
     setItems([]);
+    setPage(1);
   }
 
-  async function handleRun() {
-    if (!file) return;
-    await run.run(async () => {
-      const result = await addPageNumbers(file, {
-        position,
-        format,
-        fontSize,
-        color,
-        startAt,
-        skipFirstPage,
+  function handleRemove(id: string) {
+    if (run.status === "error") run.reset();
+    setItems((current) => current.filter((item) => item.id !== id));
+  }
+
+  const options = { position, format, fontSize, color, startAt, skipFirstPage };
+  const shown = useResultPreview({
+    file: files[0] ?? null,
+    page,
+    optionsKey: JSON.stringify(options),
+    // The sample is this page alone, so its number and the total are worked out here.
+    make: async (sample, info) => {
+      if (!canRun || (skipFirstPage && info.page === 1)) return null;
+      return addPageNumbers(sample, {
+        ...options,
+        format: format.replace("{total}", String(info.pageCount)),
+        startAt: startAt + info.page - (skipFirstPage ? 2 : 1),
+        skipFirstPage: false,
       });
-      if (!result.ok) throw result.error;
-      return [result.output];
+    },
+  });
+
+  async function handleRun() {
+    await run.run((setProgress) => {
+      return runBatch(files, (file) => addPageNumbers(file, options), setProgress);
     });
   }
 
   function handleReset() {
-    clearFile();
+    clearFiles();
     run.reset();
   }
 
+  const preview =
+    files.length > 0 ? (
+      <PreviewPane
+        toolbar={<Pager page={page} pageCount={shown.pageCount ?? 0} onPage={setPage} />}
+        note={files.length > 1 ? t("Showing {filesName}. All {filesCount} files get the same settings.", { filesName: files[0].name, filesCount: files.length }) : undefined}
+      >
+        <PageImage url={shown.url} alt={t("Page {page} with the current settings", { page })} loading={shown.loading} failed={shown.failed} />
+      </PreviewPane>
+    ) : undefined;
+
   if (run.status === "success") {
     return (
-      <ToolShell tool={tool}>
-        <ToolStep title="Result">
+      <ToolShell tool={tool} preview={preview}>
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={run.elapsedMs}
-            inputSizeBytes={file?.size}
+            inputSizeBytes={files.reduce((sum, file) => sum + file.size, 0)}
+            zipFilename="numbered.zip"
+            onEdit={run.reset}
             onReset={handleReset}
           />
         </ToolStep>
@@ -82,43 +114,42 @@ export default function PageNumbersPage() {
   }
 
   return (
-    <ToolShell tool={tool} error={run.status === "error" ? run.error : null}>
-      <ToolStep title="Step 1: File">
+    <ToolShell tool={tool} preview={preview} error={run.status === "error" ? run.error : null}>
+      <ToolStep title={t("Files")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
-            multiple={false}
-            maxFiles={1}
-            maxFileSizeMB={tool.maxFileSizeMB}
+            multiple={tool.multiple}
+            maxFiles={tool.maxFiles}
             currentCount={items.length}
-            onAccepted={(files) => {
+            onAccepted={(added) => {
               if (run.status === "error") run.reset();
-              setItems(files.slice(0, 1).map((f) => ({ id: crypto.randomUUID(), file: f })));
+              setItems((current) => [...current, ...added.map((file) => ({ id: crypto.randomUUID(), file }))]);
             }}
             disabled={run.status === "running"}
           />
-          <FileList items={items} onRemove={clearFile} onClearAll={clearFile} disabled={run.status === "running"} />
+          <FileList items={items} onRemove={handleRemove} onClearAll={clearFiles} disabled={run.status === "running"} />
         </div>
       </ToolStep>
 
-      {file && (
-        <ToolStep title="Step 2: Numbering">
+      {files.length > 0 && (
+        <ToolStep title={t("Numbering")}>
           <div className="flex flex-col gap-4">
             <Input
-              label="Format"
+              label={t("Format")}
               value={format}
               onChange={(e) => setFormat(e.target.value)}
-              hint='Use {n} for the page number and {total} for the page count, e.g. "Page {n} of {total}".'
-              error={!format.includes("{n}") ? "The format needs a {n} placeholder." : undefined}
+              hint={t("Use {n} for the page number and {total} for the page count, e.g. \"Page {n} of {total}\".")}
+              error={!format.includes("{n}") ? t("The format needs a {n} placeholder.") : undefined}
             />
             <Select
-              label="Position"
+              label={t("Position")}
               options={POSITION_OPTIONS}
               value={position}
               onChange={(e) => setPosition(e.target.value as PageAnchorPosition)}
             />
             <Slider
-              label="Font size"
+              label={t("Font size")}
               min={6}
               max={36}
               step={1}
@@ -127,7 +158,7 @@ export default function PageNumbersPage() {
               formatValue={(v) => `${v} pt`}
             />
             <label className="flex items-center gap-2 text-sm text-foreground">
-              Color
+              {t("Color")}
               <input
                 type="color"
                 value={color}
@@ -136,7 +167,7 @@ export default function PageNumbersPage() {
               />
             </label>
             <Input
-              label="Start numbering at"
+              label={t("Start numbering at")}
               type="number"
               min={0}
               value={startAt}
@@ -149,23 +180,23 @@ export default function PageNumbersPage() {
                 onChange={(e) => setSkipFirstPage(e.target.checked)}
                 className="h-4 w-4 accent-accent"
               />
-              Skip the first page (useful for a cover page)
+              {t("Skip the first page of each file (useful for a cover page)")}
             </label>
           </div>
         </ToolStep>
       )}
 
-      {run.status === "running" ? (
-        <ToolStep title="Numbering pages">
-          <ProgressBar progress={null} label="Adding page numbers..." />
-        </ToolStep>
-      ) : (
-        file && (
-          <Button type="button" disabled={!canRun} hint={!file ? "Add a PDF first." : "The format needs {n} where the number goes."} onClick={handleRun} className="self-start">
-            Add page numbers
-          </Button>
-        )
-      )}
+      <ToolAction>
+        {run.status === "running" ? (
+          <ProgressBar progress={run.progress} label={t("Adding page numbers...")} detail={run.detail} onCancel={run.cancel} />
+        ) : (
+          files.length > 0 && (
+            <Button type="button" disabled={!canRun} hint={t("The format needs {n} where the number goes.")} onClick={handleRun} className="self-start">
+              {files.length > 1 ? t("Number {filesCount} files", { filesCount: files.length }) : t("Add page numbers")}
+            </Button>
+          )
+        )}
+      </ToolAction>
     </ToolShell>
   );
 }

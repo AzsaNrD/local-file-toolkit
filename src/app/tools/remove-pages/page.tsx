@@ -1,31 +1,34 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Trash2 } from "lucide-react";
 import { getToolBySlug } from "@/lib/tools";
 import { removePages } from "@/lib/pdf/remove-pages";
-import { parsePageRange, formatPageRange } from "@/lib/parse-page-range";
-import { errors, type AppError } from "@/lib/errors";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { fromLoadError, type AppError } from "@/lib/errors";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
-import { PageThumbnailGrid } from "@/components/PageThumbnailGrid";
+import { PagePickFields, PagePickGrid } from "@/components/PagePick";
 import { ProgressBar } from "@/components/ProgressBar";
+import { UndoButtons } from "@/components/UndoButtons";
 import { ResultPanel } from "@/components/ResultPanel";
-import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { useToolRun } from "@/hooks/useToolRun";
+import { usePagePick } from "@/hooks/usePagePick";
+import { useUnsavedWork } from "@/hooks/useUnsavedWork";
+import { PreviewPane } from "@/components/PagePreview";
+import { useT } from "@/hooks/useT";
 
 const tool = getToolBySlug("remove-pages")!;
 
 export default function RemovePagesPage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const [thumbnails, setThumbnails] = useState<string[]>([]);
   const [pageCount, setPageCount] = useState<number | null>(null);
-  const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [rangeInput, setRangeInput] = useState("");
   const [loadError, setLoadError] = useState<AppError | null>(null);
   const run = useToolRun();
+  const pick = usePagePick(pageCount, "delete", items.length > 0 && run.status !== "running" && run.status !== "success");
+  useUnsavedWork(pick.work, run.status === "success");
 
   const file = items[0]?.file ?? null;
   const isLoadingThumbnails = !!file && !loadError && (pageCount === null || thumbnails.length < pageCount);
@@ -45,9 +48,7 @@ export default function RemovePagesPage() {
       if (!cancelled) setThumbnails(rendered);
     })().catch((thrown) => {
       if (cancelled) return;
-      setLoadError(
-        thrown && thrown.name === "PasswordException" ? errors.encryptedPdf() : errors.corruptFile(),
-      );
+      setLoadError(fromLoadError(thrown));
     });
     return () => {
       cancelled = true;
@@ -59,37 +60,17 @@ export default function RemovePagesPage() {
     setItems([]);
     setThumbnails([]);
     setPageCount(null);
-    setSelected(new Set());
-    setRangeInput("");
+    pick.clear();
     setLoadError(null);
   }
 
-  function toggleThumbnail(pageNumber: number) {
-    setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(pageNumber)) next.delete(pageNumber);
-      else next.add(pageNumber);
-      setRangeInput(formatPageRange([...next]));
-      return next;
-    });
-  }
-
-  function handleRangeChange(value: string) {
-    setRangeInput(value);
-    if (!pageCount) return;
-    const result = parsePageRange(value, pageCount);
-    if (result.ok) setSelected(new Set(result.pages));
-  }
-
-  const rangeResult = pageCount ? parsePageRange(rangeInput, pageCount) : null;
-  const rangeError = rangeInput.length > 0 && rangeResult && !rangeResult.ok ? rangeResult.error.message : undefined;
-  const willRemoveEverything = pageCount !== null && selected.size >= pageCount && pageCount > 0;
-  const canRun = !!file && !isLoadingThumbnails && selected.size > 0 && !willRemoveEverything;
+  const deletesAll = pick.pages.size > 0 && pick.kept.length === 0;
+  const canRun = !!file && !isLoadingThumbnails && !pick.error && pick.deleted.length > 0 && !deletesAll;
 
   async function handleRun() {
     if (!file) return;
     await run.run(async () => {
-      const result = await removePages(file, [...selected]);
+      const result = await removePages(file, pick.deleted);
       if (!result.ok) throw result.error;
       return [result.output];
     });
@@ -100,14 +81,29 @@ export default function RemovePagesPage() {
     run.reset();
   }
 
+  const preview =
+    file && !loadError ? (
+      <PreviewPane
+        toolbar={<UndoButtons history={pick.history} disabled={run.status === "running"} />}
+      >
+        {isLoadingThumbnails ? (
+          <ProgressBar progress={null} label={t("Rendering page previews...")} />
+        ) : (
+          <PagePickGrid pick={pick} thumbnails={thumbnails} disabled={run.status === "running"} />
+        )}
+      </PreviewPane>
+    ) : undefined;
+
   if (run.status === "success") {
     return (
-      <ToolShell tool={tool}>
-        <ToolStep title="Result">
+      <ToolShell tool={tool} preview={preview} previewLocked>
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={run.elapsedMs}
             inputSizeBytes={file?.size}
+            onEdit={run.reset}
+            editLabel={t("Back to editing")}
             onReset={handleReset}
           />
         </ToolStep>
@@ -116,74 +112,45 @@ export default function RemovePagesPage() {
   }
 
   return (
-    <ToolShell tool={tool} error={loadError ?? (run.status === "error" ? run.error : null)}>
-      <ToolStep title="Step 1: File">
+    <ToolShell tool={tool} preview={preview} error={loadError ?? (run.status === "error" ? run.error : null)}>
+      <ToolStep title={t("File")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
             multiple={false}
             maxFiles={1}
-            maxFileSizeMB={tool.maxFileSizeMB}
             currentCount={items.length}
             onAccepted={(files) => {
               run.reset();
               setThumbnails([]);
               setPageCount(null);
-              setSelected(new Set());
-              setRangeInput("");
+              pick.clear();
               setLoadError(null);
               setItems(files.slice(0, 1).map((f) => ({ id: crypto.randomUUID(), file: f })));
             }}
             disabled={run.status === "running"}
           />
           <FileList items={items} onRemove={clearFile} onClearAll={clearFile} disabled={run.status === "running"} />
-          {isLoadingThumbnails && <ProgressBar progress={null} label="Rendering page previews..." />}
         </div>
       </ToolStep>
 
       {file && pageCount && !isLoadingThumbnails && (
-        <ToolStep title="Step 2: Choose pages to delete">
-          <div className="flex flex-col gap-4">
-            <Input
-              label="Pages to delete"
-              placeholder="1-3,7,9-11"
-              value={rangeInput}
-              onChange={(e) => handleRangeChange(e.target.value)}
-              hint={`This document has ${pageCount} pages. Click a thumbnail to toggle it.`}
-              error={rangeError}
-            />
-            {willRemoveEverything && (
-              <p className="text-sm text-danger">
-                Select fewer pages: at least one page must remain in the document.
-              </p>
-            )}
-            <PageThumbnailGrid
-              items={thumbnails.map((dataUrl, i) => ({ key: i + 1, dataUrl }))}
-              isSelected={(key) => selected.has(key)}
-              onSelect={toggleThumbnail}
-              renderBadge={(key) =>
-                selected.has(key) ? (
-                  <span className="rounded-full bg-danger p-1 text-danger-foreground">
-                    <Trash2 aria-hidden="true" className="h-3 w-3" />
-                  </span>
-                ) : null
-              }
-            />
-          </div>
+        <ToolStep title={t("Choose pages")}>
+          <PagePickFields pick={pick} pageCount={pageCount} disabled={run.status === "running"} />
         </ToolStep>
       )}
 
-      {run.status === "running" ? (
-        <ToolStep title="Removing pages">
-          <ProgressBar progress={run.progress} label="Updating PDF..." />
-        </ToolStep>
-      ) : (
-        file && (
-          <Button type="button" disabled={!canRun} hint={!file ? "Add a PDF first." : isLoadingThumbnails ? "Loading page previews..." : willRemoveEverything ? "At least one page has to stay." : "Select the pages to delete."} onClick={handleRun} className="self-start">
-            {selected.size > 0 ? `Delete ${selected.size} page${selected.size === 1 ? "" : "s"}` : "Delete pages"}
-          </Button>
-        )
-      )}
+      <ToolAction>
+        {run.status === "running" ? (
+          <ProgressBar progress={run.progress} label={t("Updating PDF...")} onCancel={run.cancel} />
+        ) : (
+          file && (
+            <Button type="button" disabled={!canRun} hint={!file ? t("Add a PDF first.") : isLoadingThumbnails ? t("Loading page previews...") : pick.error ? t("Correct the page numbers first.") : deletesAll ? t("At least one page has to stay.") : pick.pages.size > 0 ? t("Every page is kept, so there is nothing to delete.") : t("Click the pages first.")} onClick={handleRun} className="self-start">
+              {canRun ? t("Delete {deletedCount} page{s}", { deletedCount: pick.deleted.length, s: pick.deleted.length === 1 ? "" : "s" }) : t("Delete pages")}
+            </Button>
+          )
+        )}
+      </ToolAction>
     </ToolShell>
   );
 }

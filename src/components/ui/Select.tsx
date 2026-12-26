@@ -1,9 +1,12 @@
 import { forwardRef, useId } from "react";
 import type { SelectHTMLAttributes } from "react";
+import { useT } from "@/hooks/useT";
+import type { Msg } from "@/lib/i18n";
 
 export interface SelectOption {
   value: string;
-  label: string;
+  /** Text from msg() is translated here; anything else is shown as it is. */
+  label: string | Msg;
 }
 
 export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
@@ -15,6 +18,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
   { label, options, id, className = "", ...props },
   ref,
 ) {
+  const t = useT();
   const generatedId = useId();
   const selectId = id ?? generatedId;
 
@@ -33,7 +37,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
       >
         {options.map((option) => (
           <option key={option.value} value={option.value}>
-            {option.label}
+            {t(option.label as Msg)}
           </option>
         ))}
       </select>

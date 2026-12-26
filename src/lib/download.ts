@@ -4,6 +4,13 @@
  * uncompressed entries) by hand instead of adding jszip or similar.
  */
 
+import { errors } from "./errors";
+import { translate } from "./i18n";
+import { splitExtension } from "./format";
+
+// A little under 4 GB, which leaves room for the names and headers.
+const MAX_ZIP_BYTES = 4_000_000_000;
+
 export function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -20,9 +27,26 @@ export interface ZipEntry {
   data: ArrayBuffer;
 }
 
+/** Two inputs can share a name when they come from different folders; a ZIP needs each to differ. */
+function uniqueNames(names: string[]): string[] {
+  const taken = new Set<string>();
+  return names.map((name) => {
+    const { base, ext } = splitExtension(name);
+    let candidate = name;
+    for (let copy = 2; taken.has(candidate.toLowerCase()); copy++) candidate = `${base} (${copy})${ext}`;
+    taken.add(candidate.toLowerCase());
+    return candidate;
+  });
+}
+
 export async function downloadAsZip(files: { name: string; blob: Blob }[], zipFilename: string): Promise<void> {
+  // The plain ZIP format stores sizes and positions in 32 bits; past that the file would be broken.
+  if (files.reduce((sum, file) => sum + file.blob.size, 0) > MAX_ZIP_BYTES) {
+    throw errors.invalidInput(translate("These files are too large for one ZIP (4 GB). Download them one by one."));
+  }
+  const names = uniqueNames(files.map((file) => file.name));
   const entries: ZipEntry[] = await Promise.all(
-    files.map(async (file) => ({ name: file.name, data: await file.blob.arrayBuffer() })),
+    files.map(async (file, index) => ({ name: names[index], data: await file.blob.arrayBuffer() })),
   );
   const zipBlob = createZipBlob(entries);
   triggerDownload(zipBlob, zipFilename);

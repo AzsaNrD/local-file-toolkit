@@ -10,6 +10,8 @@
 /* Light ("daylight") values. Ratios below were measured with the antislop
    contrast checker; text pairs need 4.5:1, control edges and the focus ring 3:1. */
 :root {
+  /* Scrollbars, number spinners and select menus follow the theme too. */
+  color-scheme: light;
   --background: #f3f5f7;
   /* Cards, inputs, selects: one step above the page. */
   --surface: #ffffff;
@@ -49,6 +51,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --background: #07090d;
   --surface: #0d1117;
   --paper: #ffffff;
@@ -100,6 +103,12 @@
 
   --shadow-glow: var(--glow);
 
+  /* One step up from Tailwind's 14px and 12px: most of the app is set in these two. */
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.375rem;
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.125rem;
+
   --font-sans: var(--font-plex-sans);
   --font-mono: var(--font-jetbrains-mono);
 }
@@ -117,6 +126,64 @@
    so clickable controls read as clickable; utility classes such as cursor-grab
    still override this (utilities layer outranks base). */
 @layer base {
+  /* Several areas scroll on their own, so each shows its handle only while the pointer or the
+     keyboard is in it. scrollbar-width stays unset here: with it, Chrome ignores the rest and
+     Windows draws arrow buttons. */
+  @media (forced-colors: none) {
+    /* A variable, because Chrome does not repaint a handle whose own rule depends on :hover. */
+    * {
+      --scroll-handle: transparent;
+    }
+
+    html,
+    body,
+    :hover,
+    :has(:focus-visible) {
+      --scroll-handle: var(--border-strong);
+    }
+
+    ::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+
+    ::-webkit-scrollbar-button {
+      display: none;
+    }
+
+    ::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+
+    /* The clear border leaves a 4px handle that can still be grabbed across the full 10px. */
+    ::-webkit-scrollbar-thumb {
+      min-height: 40px;
+      min-width: 40px;
+      border: 3px solid transparent;
+      border-radius: 5px;
+      background: var(--scroll-handle) content-box;
+    }
+
+    ::-webkit-scrollbar-thumb:hover,
+    ::-webkit-scrollbar-thumb:active {
+      border-width: 2px;
+      background-color: var(--muted-foreground);
+    }
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--border-strong) transparent;
+    }
+  }
+
+  /* Until the page is in the chosen language (layout.tsx). */
+  .language-pending body {
+    visibility: hidden;
+  }
+
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]) {
     cursor: pointer;
@@ -125,19 +192,24 @@
 
 body {
   background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans), Arial, Helvetica, sans-serif;
+}
+
+/* The HUD grid: on the home page only, so nothing sits behind a page being worked on. */
+@utility hud-grid {
   background-image:
     linear-gradient(var(--grid-line) 1px, transparent 1px),
     linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
   background-size: 32px 32px;
   background-attachment: fixed;
-  color: var(--foreground);
-  font-family: var(--font-sans), Arial, Helvetica, sans-serif;
 }
 
-/* The two moving pieces besides hover and focus, both state changes: the result panel
-   easing in when a run finishes, and the indeterminate progress segment sweeping across
-   its track. Under prefers-reduced-motion the rule below shortens the first to one frame
-   and the progress bar swaps its sweep for a static fill. */
+/* Motion marks something arriving, leaving or running, never decoration. Under
+   prefers-reduced-motion the rule below cuts all of it to one frame, and the progress bar
+   swaps its sweep for a static fill.
+   The entrances fill backwards only: a transform that stays applied after the animation
+   would trap the full-screen preview, which is position: fixed, inside its panel. */
 @keyframes result-in {
   from {
     opacity: 0;
@@ -146,6 +218,24 @@ body {
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes zoom-in {
+  from {
+    transform: scale(0.96);
   }
 }
 
@@ -159,7 +249,65 @@ body {
 }
 
 @utility animate-result-in {
-  animation: result-in 160ms ease-out both;
+  animation: result-in 200ms ease-out backwards;
+}
+
+@utility animate-fade-in {
+  animation: fade-in 180ms ease-out backwards;
+}
+
+/* Holds its last frame until the element is taken off the page. */
+@utility animate-fade-out {
+  animation: fade-out 140ms ease-in forwards;
+}
+
+@utility animate-zoom-in {
+  animation: zoom-in 200ms ease-out backwards;
+}
+
+/* For a native <dialog>. It leaves through the same change it arrived by; allow-discrete
+   keeps it on screen until that has finished. Set --dialog-away to where it comes from. */
+@utility motion-dialog {
+  --dialog-away: translateY(10px) scale(0.97);
+  opacity: 0;
+  transform: var(--dialog-away);
+  transition:
+    opacity 150ms ease-in,
+    transform 150ms ease-in,
+    display 150ms allow-discrete,
+    overlay 150ms allow-discrete;
+
+  &::backdrop {
+    opacity: 0;
+    transition:
+      opacity 150ms ease-in,
+      display 150ms allow-discrete,
+      overlay 150ms allow-discrete;
+  }
+
+  &[open] {
+    opacity: 1;
+    transform: none;
+    transition-duration: 220ms;
+    transition-timing-function: ease-out;
+  }
+
+  &[open]::backdrop {
+    opacity: 1;
+    transition-duration: 220ms;
+    transition-timing-function: ease-out;
+  }
+
+  @starting-style {
+    &[open] {
+      opacity: 0;
+      transform: var(--dialog-away);
+    }
+
+    &[open]::backdrop {
+      opacity: 0;
+    }
+  }
 }
 
 @utility animate-progress-slide {
@@ -171,7 +319,8 @@ body {
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
-  *::after {
+  *::after,
+  *::backdrop {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

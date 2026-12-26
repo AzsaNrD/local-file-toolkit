@@ -4,17 +4,20 @@ import { useEffect, useState } from "react";
 import { getToolBySlug } from "@/lib/tools";
 import { loadPdf } from "@/lib/pdf/load";
 import { mergePdfs } from "@/lib/pdf/merge";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { ProgressBar } from "@/components/ProgressBar";
 import { ResultPanel } from "@/components/ResultPanel";
 import { Button } from "@/components/ui/Button";
 import { useToolRun } from "@/hooks/useToolRun";
+import { useT } from "@/hooks/useT";
+import { translate } from "@/lib/i18n";
 
 const tool = getToolBySlug("merge-pdf")!;
 
 export default function MergePdfPage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const run = useToolRun();
 
@@ -37,10 +40,10 @@ export default function MergePdfPage() {
                 ? {
                     ...row,
                     meta: loaded.ok
-                      ? `${pageCount} page${pageCount === 1 ? "" : "s"}`
+                      ? translate("{pageCount} page{s}", { pageCount, s: pageCount === 1 ? "" : "s" })
                       : loaded.error.code === "ENCRYPTED_PDF"
-                        ? "password protected"
-                        : "could not be read",
+                        ? translate("password protected")
+                        : translate("could not be read"),
                   }
                 : row,
             ),
@@ -88,11 +91,13 @@ export default function MergePdfPage() {
   if (run.status === "success") {
     return (
       <ToolShell tool={tool}>
-        <ToolStep title="Result">
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={run.elapsedMs}
             inputSizeBytes={inputSizeBytes}
+            onEdit={run.reset}
+            editLabel={t("Back to editing")}
             onReset={handleReset}
           />
         </ToolStep>
@@ -102,13 +107,12 @@ export default function MergePdfPage() {
 
   return (
     <ToolShell tool={tool} error={run.status === "error" ? run.error : null}>
-      <ToolStep title="Step 1: Files">
+      <ToolStep title={t("Files")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
             multiple={tool.multiple}
             maxFiles={tool.maxFiles}
-            maxFileSizeMB={tool.maxFileSizeMB}
             currentCount={items.length}
             onAccepted={handleAccepted}
             disabled={run.status === "running"}
@@ -125,26 +129,25 @@ export default function MergePdfPage() {
             disabled={run.status === "running"}
           />
           {items.length === 1 && (
-            <p className="text-sm text-danger">Add at least one more PDF to merge.</p>
+            <p className="text-sm text-danger">{t("Add at least one more PDF to merge.")}</p>
           )}
           {items.length >= 2 && (
             <p className="text-xs text-muted-foreground">
-              Bookmarks and form fields in the original files are not preserved in the merged
-              PDF.
+              {t("Bookmarks and form fields in the original files are not preserved in the merged PDF.")}
             </p>
           )}
         </div>
       </ToolStep>
 
-      {run.status === "running" ? (
-        <ToolStep title="Merging">
-          <ProgressBar progress={run.progress} label="Merging PDFs..." />
-        </ToolStep>
-      ) : (
-        <Button type="button" disabled={!canMerge} hint={items.length === 0 ? "Add at least 2 PDFs to merge." : null} onClick={handleMerge} className="self-start">
-          Merge {items.length > 0 ? `${items.length} file${items.length === 1 ? "" : "s"}` : "PDFs"}
-        </Button>
-      )}
+      <ToolAction>
+        {run.status === "running" ? (
+          <ProgressBar progress={run.progress} label={t("Merging PDFs...")} onCancel={run.cancel} />
+        ) : (
+          <Button type="button" disabled={!canMerge} hint={items.length === 0 ? t("Add at least 2 PDFs to merge.") : null} onClick={handleMerge} className="self-start">
+            {items.length > 0 ? t("Merge {itemsCount} file{s}", { itemsCount: items.length, s: items.length === 1 ? "" : "s" }) : t("Merge PDFs")}
+          </Button>
+        )}
+      </ToolAction>
     </ToolShell>
   );
 }

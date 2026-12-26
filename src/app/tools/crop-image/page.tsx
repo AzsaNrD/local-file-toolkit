@@ -5,7 +5,7 @@ import { RotateCcw, RotateCw } from "lucide-react";
 import { getToolBySlug } from "@/lib/tools";
 import { errors, type AppError } from "@/lib/errors";
 import { cropImage, drawTurned, type CropRect, type QuarterTurns } from "@/lib/image/crop";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { CropOverlay } from "@/components/CropOverlay";
@@ -14,6 +14,9 @@ import { ResultPanel } from "@/components/ResultPanel";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useToolRun } from "@/hooks/useToolRun";
+import { PreviewPane } from "@/components/PagePreview";
+import { useT } from "@/hooks/useT";
+import { msg, type Msg } from "@/lib/i18n";
 
 const tool = getToolBySlug("crop-image")!;
 
@@ -21,9 +24,9 @@ const DEFAULT_RECT: CropRect = { x: 0.1, y: 0.1, w: 0.8, h: 0.8 };
 const PREVIEW_WIDTH = 960;
 
 /** "free" and "original" are special; the rest are width:height. */
-const ASPECTS: { key: string; label: string; ratio: number | null }[] = [
-  { key: "free", label: "Free", ratio: null },
-  { key: "original", label: "Original", ratio: -1 },
+const ASPECTS: { key: string; label: Msg | string; ratio: number | null }[] = [
+  { key: "free", label: msg("Free"), ratio: null },
+  { key: "original", label: msg("Original"), ratio: -1 },
   { key: "1:1", label: "1:1", ratio: 1 },
   { key: "4:3", label: "4:3", ratio: 4 / 3 },
   { key: "3:2", label: "3:2", ratio: 3 / 2 },
@@ -47,6 +50,7 @@ function fitToAspect(rect: CropRect, ratio: number, width: number, height: numbe
 }
 
 export default function CropImagePage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [turns, setTurns] = useState<QuarterTurns>(0);
@@ -155,14 +159,34 @@ export default function CropImagePage() {
     });
   }
 
+  const busy = run.status === "running";
+  const preview =
+    image && turned ? (
+      <PreviewPane note={t("Drag the box to move it, drag a corner to resize, or drag outside the box to draw a new one. The number fields do the same with the keyboard.")}>
+        <div className="relative mx-auto w-full overflow-hidden lg:w-fit">
+          <canvas ref={previewRef} role="img" aria-label={t("Preview of the image to crop")} className="block h-auto w-full lg:max-h-[calc(100dvh-10.5rem)] lg:w-auto lg:max-w-full" />
+          <CropOverlay
+            rect={rect}
+            onChange={setRect}
+            aspect={aspect}
+            naturalWidth={width}
+            naturalHeight={height}
+            disabled={busy}
+          />
+        </div>
+      </PreviewPane>
+    ) : undefined;
+
   if (run.status === "success") {
     return (
-      <ToolShell tool={tool}>
-        <ToolStep title="Result">
+      <ToolShell tool={tool} preview={preview} previewLocked>
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={run.elapsedMs}
             inputSizeBytes={file?.size}
+            onEdit={run.reset}
+            editLabel={t("Back to editing")}
             onReset={clearFile}
           />
         </ToolStep>
@@ -170,17 +194,15 @@ export default function CropImagePage() {
     );
   }
 
-  const busy = run.status === "running";
 
   return (
-    <ToolShell tool={tool} error={loadError ?? (run.status === "error" ? run.error : null)}>
-      <ToolStep title="Step 1: Image">
+    <ToolShell tool={tool} preview={preview} error={loadError ?? (run.status === "error" ? run.error : null)}>
+      <ToolStep title={t("Image")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
             multiple={false}
             maxFiles={1}
-            maxFileSizeMB={tool.maxFileSizeMB}
             currentCount={items.length}
             onAccepted={(files) => {
               run.reset();
@@ -194,14 +216,14 @@ export default function CropImagePage() {
             disabled={busy}
           />
           <FileList items={items} onRemove={clearFile} onClearAll={clearFile} disabled={busy} />
-          {file && !image && !loadError && <ProgressBar progress={null} label="Opening image..." />}
+          {file && !image && !loadError && <ProgressBar progress={null} label={t("Opening image...")} />}
         </div>
       </ToolStep>
 
       {image && turned && (
-        <ToolStep title="Step 2: Choose the area to keep">
+        <ToolStep title={t("Choose the area to keep")}>
           <div className="flex flex-col gap-4">
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Shape of the crop">
+            <div className="flex flex-wrap gap-2" role="group" aria-label={t("Shape of the crop")}>
               {ASPECTS.map((option) => (
                 <button
                   key={option.key}
@@ -215,7 +237,7 @@ export default function CropImagePage() {
                       : "border-border-strong bg-surface text-foreground hover:border-accent hover:text-accent"
                   }`}
                 >
-                  {option.label}
+                  {t(option.label as Msg)}
                 </button>
               ))}
             </div>
@@ -223,58 +245,43 @@ export default function CropImagePage() {
             <div className="flex gap-3">
               <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => turn(-1)}>
                 <RotateCcw aria-hidden="true" className="h-4 w-4" />
-                Turn left
+                {t("Turn left")}
               </Button>
               <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => turn(1)}>
                 <RotateCw aria-hidden="true" className="h-4 w-4" />
-                Turn right
+                {t("Turn right")}
               </Button>
             </div>
 
-            <div className="relative mx-auto w-full max-w-3xl overflow-hidden rounded-md border border-border bg-muted">
-              <canvas ref={previewRef} role="img" aria-label="Preview of the image to crop" className="block h-auto w-full" />
-              <CropOverlay
-                rect={rect}
-                onChange={setRect}
-                aspect={aspect}
-                naturalWidth={width}
-                naturalHeight={height}
-                disabled={busy}
-              />
-            </div>
-            <p className="text-sm text-muted-foreground">
-              Drag the box to move it, drag a corner to resize, or drag outside the box to draw a new one.
-              The number fields below do the same with the keyboard.
-            </p>
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <Input label="Left (px)" type="number" min={0} max={width} value={pixels.x} disabled={busy}
+            <div className="grid grid-cols-2 gap-3">
+              <Input label={t("Left (px)")} type="number" min={0} max={width} value={pixels.x} disabled={busy}
                 onChange={(event) => setField("x", Number(event.target.value))} className="font-mono tabular-nums" />
-              <Input label="Top (px)" type="number" min={0} max={height} value={pixels.y} disabled={busy}
+              <Input label={t("Top (px)")} type="number" min={0} max={height} value={pixels.y} disabled={busy}
                 onChange={(event) => setField("y", Number(event.target.value))} className="font-mono tabular-nums" />
-              <Input label="Width (px)" type="number" min={1} max={width} value={pixels.w} disabled={busy}
+              <Input label={t("Width (px)")} type="number" min={1} max={width} value={pixels.w} disabled={busy}
                 onChange={(event) => setField("w", Number(event.target.value))} className="font-mono tabular-nums" />
-              <Input label="Height (px)" type="number" min={1} max={height} value={pixels.h} disabled={busy}
+              <Input label={t("Height (px)")} type="number" min={1} max={height} value={pixels.h} disabled={busy}
                 onChange={(event) => setField("h", Number(event.target.value))} className="font-mono tabular-nums" />
             </div>
             <p className="font-mono text-sm tabular-nums text-muted-foreground">
-              Result: {pixels.w} &times; {pixels.h} px, from {width} &times; {height} px
+              {t("Result: {w} × {h} px, from {width} × {height} px", { w: pixels.w, h: pixels.h, width, height })}
             </p>
           </div>
         </ToolStep>
       )}
 
-      {busy ? (
-        <ToolStep title="Cropping">
-          <ProgressBar progress={null} label="Cutting the image..." />
-        </ToolStep>
-      ) : (
-        image && (
-          <Button type="button" onClick={handleRun} className="self-start">
-            Crop image
-          </Button>
-        )
-      )}
+      <ToolAction>
+        {busy ? (
+          <ProgressBar progress={null} label={t("Cutting the image...")} onCancel={run.cancel} />
+        ) : (
+          image && (
+            <Button type="button" onClick={handleRun} className="self-start">
+              {t("Crop image")}
+            </Button>
+          )
+        )}
+      </ToolAction>
     </ToolShell>
   );
 }

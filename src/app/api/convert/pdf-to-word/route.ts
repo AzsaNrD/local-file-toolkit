@@ -6,20 +6,18 @@ import { NextResponse } from "next/server";
 import { PDFDocument } from "pdf-lib";
 import { z } from "zod";
 import { convertPdfWithWord, detectWordCapability } from "@/lib/word";
-import { errorResponse, safeDownloadBasename, sanitizeExtension } from "@/lib/server-convert";
+import { errorResponse, safeDownloadBasename, sanitizeExtension, timeoutFor } from "@/lib/server-convert";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
-const MAX_FILE_SIZE_MB = 50;
+// Waiting times below are for files up to this size; larger ones get more time in proportion.
+const USUAL_FILE_MB = 50;
 const TIMEOUT_MS = 90_000;
 
 const fileMetaSchema = z.object({
   name: z.string().min(1),
-  size: z
-    .number()
-    .positive()
-    .max(MAX_FILE_SIZE_MB * 1024 * 1024),
+  size: z.number().positive(),
 });
 
 /**
@@ -49,14 +47,7 @@ export async function POST(request: Request) {
 
     const parsedMeta = fileMetaSchema.safeParse({ name: file.name, size: file.size });
     if (!parsedMeta.success) {
-      const tooLarge = file.size > MAX_FILE_SIZE_MB * 1024 * 1024;
-      return tooLarge
-        ? errorResponse(
-            413,
-            "FILE_TOO_LARGE",
-            `This file is larger than the ${MAX_FILE_SIZE_MB} MB limit for this tool.`,
-          )
-        : errorResponse(400, "UNSUPPORTED_TYPE", "This file could not be read.");
+      return errorResponse(400, "UNSUPPORTED_TYPE", "This file could not be read.");
     }
 
     if (sanitizeExtension(file.name) !== ".pdf") {
@@ -98,7 +89,8 @@ export async function POST(request: Request) {
     const outputPath = path.join(tmpDir, "output.docx");
     await writeFile(inputPath, bytes);
 
-    const outcome = await convertPdfWithWord(tmpDir, inputPath, outputPath, word.version, TIMEOUT_MS);
+    const timeoutMs = timeoutFor(TIMEOUT_MS, file.size, USUAL_FILE_MB);
+    const outcome = await convertPdfWithWord(tmpDir, inputPath, outputPath, word.version, timeoutMs, request.signal);
 
     if (outcome === "timeout") {
       return errorResponse(504, "TIMEOUT", "This took too long and was stopped.");

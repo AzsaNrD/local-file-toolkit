@@ -51,3 +51,6 @@ next-env.d.ts
 
 # keep the example env file (the .env* rule above would hide it)
 !.env.local.example
+
+# unpacked from node_modules on every install, see scripts/copy-pdf-worker.mjs
+/public/edit-fonts/

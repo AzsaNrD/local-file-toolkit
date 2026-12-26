@@ -1,4 +1,5 @@
 import { degrees, type PDFImage, type PDFPage } from "pdf-lib";
+import { displayFrame, placeCentered } from "./layout";
 import { basenameOf, loadPdf, savePdfAsOutputFile } from "./load";
 import { errors, type AppError } from "@/lib/errors";
 import type { OutputFile } from "@/lib/types";
@@ -27,72 +28,18 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
-/**
- * Draws the image so it appears upright at the chosen spot on the page as the
- * viewer shows it. A page with a /Rotate flag is displayed turned, so the
- * display-space point is mapped back into the page's own coordinates and the
- * image is counter-rotated to match.
- */
+/** Draws the image upright at the chosen spot on the page as the viewer shows it. */
 function placeSignature(page: PDFPage, image: PDFImage, options: SignOptions): void {
-  const box = page.getMediaBox();
-  const quarterTurns = Math.round((((page.getRotation().angle % 360) + 360) % 360) / 90) % 4;
-  const sideways = quarterTurns % 2 === 1;
-  const displayWidth = sideways ? box.height : box.width;
-  const displayHeight = sideways ? box.width : box.height;
-
-  const drawWidth = displayWidth * options.widthFraction;
-  const drawHeight = drawWidth * (image.height / image.width);
+  const frame = displayFrame(page);
+  const width = frame.width * options.widthFraction;
+  const height = width * (image.height / image.width);
 
   // Keep the whole signature on the page even if the saved position sits near an edge.
-  const centerX = clamp(
-    options.centerX,
-    drawWidth / 2 / displayWidth,
-    1 - drawWidth / 2 / displayWidth,
-  );
-  const centerY = clamp(
-    options.centerY,
-    drawHeight / 2 / displayHeight,
-    1 - drawHeight / 2 / displayHeight,
-  );
-  const u = centerX * displayWidth;
-  const v = centerY * displayHeight;
+  const centerU = clamp(options.centerX * frame.width, width / 2, frame.width - width / 2);
+  const centerV = clamp((1 - options.centerY) * frame.height, height / 2, frame.height - height / 2);
 
-  let x: number;
-  let y: number;
-  switch (quarterTurns) {
-    case 1:
-      x = v;
-      y = u;
-      break;
-    case 2:
-      x = box.width - u;
-      y = v;
-      break;
-    case 3:
-      x = box.width - v;
-      y = box.height - u;
-      break;
-    default:
-      x = u;
-      y = box.height - v;
-  }
-
-  const theta = (quarterTurns * Math.PI) / 2;
-  const halfWidth = drawWidth / 2;
-  const halfHeight = drawHeight / 2;
-  const cos = Math.cos(theta);
-  const sin = Math.sin(theta);
-  // pdf-lib rotates about the image's lower-left corner, so start from the center and step back to it.
-  const lowerLeftX = x - (halfWidth * cos - halfHeight * sin);
-  const lowerLeftY = y - (halfWidth * sin + halfHeight * cos);
-
-  page.drawImage(image, {
-    x: box.x + lowerLeftX,
-    y: box.y + lowerLeftY,
-    width: drawWidth,
-    height: drawHeight,
-    rotate: degrees(quarterTurns * 90),
-  });
+  const at = placeCentered(frame, centerU, centerV, width, height);
+  page.drawImage(image, { x: at.x, y: at.y, width, height, rotate: degrees(at.rotate) });
 }
 
 /** Not in the PRD: places a picture of a signature on one or all pages. A visual mark, not a cryptographic signature. */

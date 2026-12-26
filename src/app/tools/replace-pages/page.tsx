@@ -5,8 +5,8 @@ import { Replace } from "lucide-react";
 import { getToolBySlug } from "@/lib/tools";
 import { replacePages } from "@/lib/pdf/replace-pages";
 import { parsePageRange, formatPageRange } from "@/lib/parse-page-range";
-import { errors, type AppError } from "@/lib/errors";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { fromLoadError, type AppError } from "@/lib/errors";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { PageThumbnailGrid } from "@/components/PageThumbnailGrid";
@@ -15,10 +15,14 @@ import { ResultPanel } from "@/components/ResultPanel";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { useToolRun } from "@/hooks/useToolRun";
+import { useUnsavedWork } from "@/hooks/useUnsavedWork";
+import { PreviewPane } from "@/components/PagePreview";
+import { useT } from "@/hooks/useT";
 
 const tool = getToolBySlug("replace-pages")!;
 
 export default function ReplacePagesPage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const [insertItems, setInsertItems] = useState<FileListItem[]>([]);
   const [thumbnails, setThumbnails] = useState<string[]>([]);
@@ -29,6 +33,7 @@ export default function ReplacePagesPage() {
   const run = useToolRun();
 
   const file = items[0]?.file ?? null;
+  useUnsavedWork(selected.size > 0 ? selected : null, run.status === "success");
   const insertFile = insertItems[0]?.file ?? null;
   const isLoadingThumbnails = !!file && !loadError && (pageCount === null || thumbnails.length < pageCount);
 
@@ -46,9 +51,7 @@ export default function ReplacePagesPage() {
       if (!cancelled) setThumbnails(rendered);
     })().catch((thrown) => {
       if (cancelled) return;
-      setLoadError(
-        thrown && thrown.name === "PasswordException" ? errors.encryptedPdf() : errors.corruptFile(),
-      );
+      setLoadError(fromLoadError(thrown));
     });
     return () => {
       cancelled = true;
@@ -101,14 +104,38 @@ export default function ReplacePagesPage() {
     setInsertItems([]);
   }
 
+  const preview =
+    file && !loadError ? (
+      <PreviewPane>
+        {isLoadingThumbnails ? (
+          <ProgressBar progress={null} label={t("Rendering page previews...")} />
+        ) : (
+          <PageThumbnailGrid
+            items={thumbnails.map((dataUrl, i) => ({ key: i + 1, dataUrl }))}
+            isSelected={(key) => selected.has(key)}
+            onSelect={toggleThumbnail}
+            renderBadge={(key) =>
+              selected.has(key) ? (
+                <span className="rounded-full bg-danger p-1 text-danger-foreground">
+                  <Replace aria-hidden="true" className="h-3 w-3" />
+                </span>
+              ) : null
+            }
+          />
+        )}
+      </PreviewPane>
+    ) : undefined;
+
   if (run.status === "success") {
     return (
-      <ToolShell tool={tool}>
-        <ToolStep title="Result">
+      <ToolShell tool={tool} preview={preview} previewLocked>
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={run.elapsedMs}
             inputSizeBytes={file?.size}
+            onEdit={run.reset}
+            editLabel={t("Back to editing")}
             onReset={handleReset}
           />
         </ToolStep>
@@ -117,14 +144,13 @@ export default function ReplacePagesPage() {
   }
 
   return (
-    <ToolShell tool={tool} error={loadError ?? (run.status === "error" ? run.error : null)}>
-      <ToolStep title="Step 1: Original PDF">
+    <ToolShell tool={tool} preview={preview} error={loadError ?? (run.status === "error" ? run.error : null)}>
+      <ToolStep title={t("Original PDF")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
             multiple={false}
             maxFiles={1}
-            maxFileSizeMB={tool.maxFileSizeMB}
             currentCount={items.length}
             onAccepted={(files) => {
               run.reset();
@@ -138,45 +164,31 @@ export default function ReplacePagesPage() {
             disabled={run.status === "running"}
           />
           <FileList items={items} onRemove={clearFile} onClearAll={clearFile} disabled={run.status === "running"} />
-          {isLoadingThumbnails && <ProgressBar progress={null} label="Rendering page previews..." />}
         </div>
       </ToolStep>
 
       {file && pageCount && !isLoadingThumbnails && (
-        <ToolStep title="Step 2: Choose pages to replace">
+        <ToolStep title={t("Choose pages to replace")}>
           <div className="flex flex-col gap-4">
             <Input
-              label="Pages to replace"
+              label={t("Pages to replace")}
               placeholder="3"
               value={rangeInput}
               onChange={(e) => handleRangeChange(e.target.value)}
-              hint={`This document has ${pageCount} pages. Click a thumbnail to toggle it.`}
+              hint={t("This document has {pageCount} pages. Click a page to mark it, or type the numbers.", { pageCount })}
               error={rangeError}
-            />
-            <PageThumbnailGrid
-              items={thumbnails.map((dataUrl, i) => ({ key: i + 1, dataUrl }))}
-              isSelected={(key) => selected.has(key)}
-              onSelect={toggleThumbnail}
-              renderBadge={(key) =>
-                selected.has(key) ? (
-                  <span className="rounded-full bg-danger p-1 text-danger-foreground">
-                    <Replace aria-hidden="true" className="h-3 w-3" />
-                  </span>
-                ) : null
-              }
             />
           </div>
         </ToolStep>
       )}
 
       {file && pageCount && !isLoadingThumbnails && (
-        <ToolStep title="Step 3: PDF to insert">
+        <ToolStep title={t("PDF to insert")}>
           <div className="flex flex-col gap-4">
             <FileDropzone
               accept={tool.accept}
               multiple={false}
               maxFiles={1}
-              maxFileSizeMB={tool.maxFileSizeMB}
               currentCount={insertItems.length}
               onAccepted={(files) => {
                 run.reset();
@@ -193,25 +205,25 @@ export default function ReplacePagesPage() {
             {firstSelected !== null && (
               <p className="text-sm text-muted-foreground">
                 {selected.size === 1
-                  ? `Page ${firstSelected} is removed and the new PDF takes its place.`
-                  : `Pages ${formatPageRange([...selected])} are removed and the new PDF goes where page ${firstSelected} was.`}
+                  ? t("Page {firstSelected} is removed and the new PDF takes its place.", { firstSelected })
+                  : t("Pages {pages} are removed and the new PDF goes where page {firstSelected} was.", { pages: formatPageRange([...selected]), firstSelected })}
               </p>
             )}
           </div>
         </ToolStep>
       )}
 
-      {run.status === "running" ? (
-        <ToolStep title="Replacing pages">
-          <ProgressBar progress={run.progress} label="Updating PDF..." />
-        </ToolStep>
-      ) : (
-        file && (
-          <Button type="button" disabled={!canRun} hint={!file ? "Add the PDF to change first." : !insertFile ? "Add the PDF to insert." : isLoadingThumbnails ? "Loading page previews..." : "Select the pages to replace."} onClick={handleRun} className="self-start">
-            Replace pages
-          </Button>
-        )
-      )}
+      <ToolAction>
+        {run.status === "running" ? (
+          <ProgressBar progress={run.progress} label={t("Updating PDF...")} onCancel={run.cancel} />
+        ) : (
+          file && (
+            <Button type="button" disabled={!canRun} hint={!file ? t("Add the PDF to change first.") : !insertFile ? t("Add the PDF to insert.") : isLoadingThumbnails ? t("Loading page previews...") : t("Select the pages to replace.")} onClick={handleRun} className="self-start">
+              {t("Replace pages")}
+            </Button>
+          )
+        )}
+      </ToolAction>
     </ToolShell>
   );
 }

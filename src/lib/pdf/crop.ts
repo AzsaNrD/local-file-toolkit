@@ -1,5 +1,6 @@
 import { basenameOf, loadPdf, savePdfAsOutputFile } from "./load";
 import { errors, type AppError } from "@/lib/errors";
+import { translate } from "@/lib/i18n";
 import type { OutputFile } from "@/lib/types";
 
 export interface CropMargins {
@@ -69,7 +70,7 @@ export async function cropPdf(file: File, margins: CropMargins): Promise<CropRes
       return {
         ok: false,
         error: errors.invalidInput(
-          `The margins leave almost nothing of page ${i + 1}. Use smaller margins.`,
+          translate("The margins leave almost nothing of page {page}. Use smaller margins.", { page: i + 1 }),
         ),
       };
     }

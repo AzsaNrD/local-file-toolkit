@@ -9,7 +9,7 @@ import {
   type FormValues,
 } from "@/lib/pdf/form";
 import type { AppError } from "@/lib/errors";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { ResultPanel } from "@/components/ResultPanel";
@@ -18,6 +18,10 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Button } from "@/components/ui/Button";
 import { useToolRun } from "@/hooks/useToolRun";
+import { useUnsavedWork } from "@/hooks/useUnsavedWork";
+import { PageImage, Pager, PreviewPane } from "@/components/PagePreview";
+import { useResultPreview } from "@/hooks/useResultPreview";
+import { useT } from "@/hooks/useT";
 
 const tool = getToolBySlug("fill-form")!;
 
@@ -137,21 +141,37 @@ function FieldInput({
 }
 
 export default function FillFormPage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const [fields, setFields] = useState<FormFieldDescriptor[] | null>(null);
   const [values, setValues] = useState<FormValues>({});
+  const [edited, setEdited] = useState(false);
   const [flatten, setFlatten] = useState(false);
   const [loadError, setLoadError] = useState<AppError | null>(null);
+  const [page, setPage] = useState(1);
   const run = useToolRun();
 
   const file = items[0]?.file ?? null;
   const isLoading = !!file && fields === null && !loadError;
+  useUnsavedWork(edited ? values : null, run.status === "success");
+
+  const hasFields = fields !== null && fields.length > 0;
+  const shown = useResultPreview({
+    file: hasFields ? file : null,
+    page,
+    optionsKey: JSON.stringify(values),
+    // The untouched form is shown as it is; a rewrite only starts with the first answer.
+    make: async (source) => (edited ? fillPdfForm(source, values, { flatten: false }) : null),
+    wholeFile: true,
+  });
 
   function clearFile() {
     run.reset();
+    setPage(1);
     setItems([]);
     setFields(null);
     setValues({});
+    setEdited(false);
     setLoadError(null);
   }
 
@@ -190,14 +210,22 @@ export default function FillFormPage() {
     run.reset();
   }
 
+  const preview = hasFields ? (
+    <PreviewPane toolbar={<Pager page={page} pageCount={shown.pageCount ?? 0} onPage={setPage} />}>
+      <PageImage url={shown.url} alt={t("Page {page} of the form with your answers", { page })} loading={shown.loading} failed={shown.failed} />
+    </PreviewPane>
+  ) : undefined;
+
   if (run.status === "success") {
     return (
-      <ToolShell tool={tool}>
-        <ToolStep title="Result">
+      <ToolShell tool={tool} preview={preview}>
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={run.elapsedMs}
             inputSizeBytes={file?.size}
+            onEdit={run.reset}
+            editLabel={t("Back to editing")}
             onReset={handleReset}
           />
         </ToolStep>
@@ -206,47 +234,49 @@ export default function FillFormPage() {
   }
 
   return (
-    <ToolShell tool={tool} error={loadError}>
-      <ToolStep title="Step 1: File">
+    <ToolShell tool={tool} preview={preview} error={loadError ?? (run.status === "error" ? run.error : null)}>
+      <ToolStep title={t("File")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
             multiple={false}
             maxFiles={1}
-            maxFileSizeMB={tool.maxFileSizeMB}
             currentCount={items.length}
             onAccepted={(files) => {
               run.reset();
               setFields(null);
               setValues({});
+              setEdited(false);
               setLoadError(null);
               setItems(files.slice(0, 1).map((f) => ({ id: crypto.randomUUID(), file: f })));
             }}
             disabled={run.status === "running"}
           />
           <FileList items={items} onRemove={clearFile} onClearAll={clearFile} disabled={run.status === "running"} />
-          {isLoading && <ProgressBar progress={null} label="Reading form fields..." />}
+          {isLoading && <ProgressBar progress={null} label={t("Reading form fields...")} />}
         </div>
       </ToolStep>
 
       {fields && fields.length === 0 && (
-        <ToolStep title="No form fields found">
+        <ToolStep title={t("No form fields found")}>
           <p className="text-sm text-muted-foreground">
-            This PDF doesn&apos;t have any fillable form fields (text boxes, checkboxes,
-            dropdowns). There&apos;s nothing here to fill in.
+            {t("This PDF doesn't have any fillable form fields (text boxes, checkboxes, dropdowns). There's nothing here to fill in.")}
           </p>
         </ToolStep>
       )}
 
       {fields && fields.length > 0 && (
-        <ToolStep title="Step 2: Fill in the form">
+        <ToolStep title={t("Fill in the form")}>
           <div className="flex flex-col gap-4">
             {fields.map((field) => (
               <FieldInput
                 key={field.name}
                 field={field}
                 value={values[field.name]}
-                onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))}
+                onChange={(value) => {
+                  setEdited(true);
+                  setValues((current) => ({ ...current, [field.name]: value }));
+                }}
               />
             ))}
             <label className="flex items-center gap-2 text-sm text-foreground">
@@ -256,24 +286,24 @@ export default function FillFormPage() {
                 onChange={(e) => setFlatten(e.target.checked)}
                 className="h-4 w-4 accent-accent"
               />
-              Lock the form after filling (recipients can view but not edit the answers)
+              {t("Lock the form after filling (recipients can view but not edit the answers)")}
             </label>
           </div>
         </ToolStep>
       )}
 
-      {run.status === "running" ? (
-        <ToolStep title="Filling">
-          <ProgressBar progress={null} label="Filling the form..." />
-        </ToolStep>
-      ) : (
-        fields &&
-        fields.length > 0 && (
-          <Button type="button" onClick={handleRun} className="self-start">
-            Fill form
-          </Button>
-        )
-      )}
+      <ToolAction>
+        {run.status === "running" ? (
+          <ProgressBar progress={null} label={t("Filling the form...")} onCancel={run.cancel} />
+        ) : (
+          fields &&
+          fields.length > 0 && (
+            <Button type="button" onClick={handleRun} className="self-start">
+              {t("Fill form")}
+            </Button>
+          )
+        )}
+      </ToolAction>
     </ToolShell>
   );
 }

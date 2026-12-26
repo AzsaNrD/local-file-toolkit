@@ -3,11 +3,13 @@
 import { useEffect, useState } from "react";
 import { Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { useT } from "@/hooks/useT";
 
 type Theme = "light" | "dark";
 const STORAGE_KEY = "local-file-toolkit-theme";
 
 export function ThemeToggle() {
+  const t = useT();
   // Starts unknown: this page is statically prerendered, and the real
   // answer only exists once the bootstrap script (layout.tsx) has set the
   // `dark` class on <html> in the browser.
@@ -41,7 +43,7 @@ export function ThemeToggle() {
       size="sm"
       onClick={toggle}
       disabled={theme === null}
-      aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+      aria-label={theme === "dark" ? t("Switch to light mode") : t("Switch to dark mode")}
     >
       {theme === "dark" ? (
         <Sun aria-hidden="true" className="h-4 w-4" />

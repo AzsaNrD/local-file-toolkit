@@ -3,6 +3,7 @@ import { countRevisions, readEditHistory, type EditHistoryEntry } from "./histor
 import { readSignatures, type PdfSignatureInfo } from "./signatures";
 import { formatPageRange } from "@/lib/parse-page-range";
 import type { AppError } from "@/lib/errors";
+import { msg, translate, type Msg } from "../i18n";
 
 export interface PdfPageSizeGroup {
   widthPt: number;
@@ -22,7 +23,6 @@ export interface PdfInfo {
   pdfVersion: string | null;
   pageCount: number;
   pageSizeGroups: PdfPageSizeGroup[];
-  printRecommendation: string;
   /** Estimated saves onto the same file, from its save markers. See countRevisions. */
   revisionCount: number;
   /** History the editing software chose to record in the file's XMP metadata, oldest first. */
@@ -90,12 +90,18 @@ function csvCell(value: string): string {
   return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
+export const ORIENTATION_LABELS: Record<PdfPageSizeGroup["orientation"], Msg> = {
+  portrait: msg("portrait"),
+  landscape: msg("landscape"),
+  square: msg("square"),
+};
+
 function describePageGroups(info: PdfInfo): string {
   return info.pageSizeGroups
     .map((group) => {
       const size = group.paperSize ?? formatPageDimensions(group.widthPt, group.heightPt);
-      const where = group.pageCount === info.pageCount ? "all pages" : `pages ${group.pageRange}`;
-      return `${size} ${group.orientation} (${where})`;
+      const where = group.pageCount === info.pageCount ? translate("all pages") : translate("pages {pageRange}", { pageRange: group.pageRange });
+      return `${size} ${translate(ORIENTATION_LABELS[group.orientation])} (${where})`;
     })
     .join("; ");
 }
@@ -103,21 +109,21 @@ function describePageGroups(info: PdfInfo): string {
 /** One row per file, with a BOM so Excel reads the UTF-8 correctly. */
 export function pdfInfosToCsv(infos: PdfInfo[]): string {
   const header = [
-    "File",
-    "Size (bytes)",
-    "Pages",
-    "PDF version",
-    "Page sizes",
-    "Title",
-    "Author",
-    "Subject",
-    "Keywords",
-    "Created with",
-    "Produced with",
-    "Created",
-    "Modified",
-    "Revisions",
-    "Signed by",
+    translate("File"),
+    translate("Size (bytes)"),
+    translate("Pages"),
+    translate("PDF version"),
+    translate("Page sizes"),
+    translate("Title"),
+    translate("Author"),
+    translate("Subject"),
+    translate("Keywords"),
+    translate("Created with"),
+    translate("Produced with"),
+    translate("Created"),
+    translate("Modified"),
+    translate("Revisions"),
+    translate("Signed by"),
   ];
   const rows = infos.map((info) => [
     info.fileName,
@@ -142,30 +148,30 @@ export function pdfInfosToCsv(infos: PdfInfo[]): string {
   return "﻿" + [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
 }
 
-function buildPrintRecommendation(groups: PdfPageSizeGroup[], totalPages: number): string {
+/** Plain advice for the print dialog, worded when it is shown so it follows the chosen language. */
+export function printRecommendation({ pageSizeGroups: groups, pageCount: totalPages }: PdfInfo): string {
   if (groups.length === 0) return "";
 
   if (groups.length === 1) {
     const group = groups[0];
     if (group.paperSize) {
-      return `Every page matches ${group.paperSize} (${group.orientation}). Select ${group.paperSize} in your printer's paper settings to print at full size, no scaling needed.`;
+      return translate("Every page matches {paperSize} ({orientation}). Select {paperSize} in your printer's paper settings to print at full size, no scaling needed.", { paperSize: group.paperSize, orientation: translate(ORIENTATION_LABELS[group.orientation]) });
     }
-    return `Every page is a custom size, ${formatPageDimensions(group.widthPt, group.heightPt)}, and doesn't closely match a standard paper size. Printing on a standard sheet will scale or crop the page.`;
+    return translate("Every page is a custom size, {size}, and doesn't closely match a standard paper size. Printing on a standard sheet will scale or crop the page.", { size: formatPageDimensions(group.widthPt, group.heightPt) });
   }
 
   const allNamed = groups.every((group) => group.paperSize);
   if (allNamed) {
     const uniqueNames = [...new Set(groups.map((group) => group.paperSize))];
-    return `This document mixes page sizes across its ${totalPages} pages (${uniqueNames.join(", ")}). Check the list above and set your printer's paper size per page range.`;
+    return translate("This document mixes page sizes across its {totalPages} pages ({sizes}). Check the list above and set your printer's paper size per page range.", { totalPages, sizes: uniqueNames.join(", ") });
   }
-  return `This document mixes ${groups.length} different page sizes across its ${totalPages} pages, and some don't match a standard paper size. Check the list above before printing.`;
+  return translate("This document mixes {count} different page sizes across its {totalPages} pages, and some don't match a standard paper size. Check the list above before printing.", { count: groups.length, totalPages });
 }
 
 /**
  * Everything PDF Properties shows, computed once from the file: metadata via
  * pdf-lib's own getters, page sizes grouped by their post-rotation (visual)
- * dimensions, and a plain-language print recommendation derived from that
- * grouping. The PDF version isn't exposed by pdf-lib, so it's read directly
+ * dimensions. The PDF version isn't exposed by pdf-lib, so it's read directly
  * off the "%PDF-1.x" header bytes.
  */
 export async function getPdfInfo(file: File): Promise<PdfInfoResult> {
@@ -229,7 +235,6 @@ export async function getPdfInfo(file: File): Promise<PdfInfoResult> {
       pdfVersion,
       pageCount: pages.length,
       pageSizeGroups,
-      printRecommendation: buildPrintRecommendation(pageSizeGroups, pages.length),
       revisionCount: countRevisions(new Uint8Array(bytes)),
       editHistory: readEditHistory(doc),
       signatures: readSignatures(doc, file.size),

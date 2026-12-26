@@ -9,7 +9,7 @@ import {
   writePdfProperties,
   type PdfProperties,
 } from "@/lib/pdf/metadata";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { ProgressBar } from "@/components/ProgressBar";
@@ -17,19 +17,22 @@ import { ResultPanel } from "@/components/ResultPanel";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useToolRun } from "@/hooks/useToolRun";
+import { useT } from "@/hooks/useT";
+import { msg, type Msg } from "@/lib/i18n";
 
 const tool = getToolBySlug("pdf-metadata")!;
 
-const FIELDS: { key: keyof PdfProperties; label: string; hint?: string }[] = [
-  { key: "title", label: "Title" },
-  { key: "author", label: "Author" },
-  { key: "subject", label: "Subject" },
-  { key: "keywords", label: "Keywords", hint: "Separate with commas or spaces." },
-  { key: "creator", label: "Created with", hint: "The program that made the original document." },
-  { key: "producer", label: "Converted with", hint: "The program that last saved the PDF." },
+const FIELDS: { key: keyof PdfProperties; label: Msg; hint?: Msg }[] = [
+  { key: "title", label: msg("Title") },
+  { key: "author", label: msg("Author") },
+  { key: "subject", label: msg("Subject") },
+  { key: "keywords", label: msg("Keywords"), hint: msg("Separate with commas or spaces.") },
+  { key: "creator", label: msg("Created with"), hint: msg("The program that made the original document.") },
+  { key: "producer", label: msg("Converted with"), hint: msg("The program that last saved the PDF.") },
 ];
 
 export default function PdfMetadataPage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const [values, setValues] = useState<PdfProperties>(EMPTY_PROPERTIES);
   const [original, setOriginal] = useState<PdfProperties | null>(null);
@@ -77,11 +80,13 @@ export default function PdfMetadataPage() {
   if (run.status === "success") {
     return (
       <ToolShell tool={tool}>
-        <ToolStep title="Result">
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={run.elapsedMs}
             inputSizeBytes={file?.size}
+            onEdit={run.reset}
+            editLabel={t("Back to editing")}
             onReset={clearFile}
           />
         </ToolStep>
@@ -93,13 +98,12 @@ export default function PdfMetadataPage() {
 
   return (
     <ToolShell tool={tool} error={loadError ?? (run.status === "error" ? run.error : null)}>
-      <ToolStep title="Step 1: File">
+      <ToolStep title={t("File")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
             multiple={false}
             maxFiles={1}
-            maxFileSizeMB={tool.maxFileSizeMB}
             currentCount={items.length}
             onAccepted={(files) => {
               run.reset();
@@ -111,26 +115,26 @@ export default function PdfMetadataPage() {
             disabled={busy}
           />
           <FileList items={items} onRemove={clearFile} onClearAll={clearFile} disabled={busy} />
-          {file && !original && !loadError && <ProgressBar progress={null} label="Reading properties..." />}
+          {file && !original && !loadError && <ProgressBar progress={null} label={t("Reading properties...")} />}
         </div>
       </ToolStep>
 
       {original && (
-        <ToolStep title="Step 2: Properties">
+        <ToolStep title={t("Properties")}>
           <div className="flex flex-col gap-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {FIELDS.map(({ key, label, hint }) => (
                 <Input
                   key={key}
-                  label={label}
-                  hint={hint}
+                  label={t(label)}
+                  hint={hint && t(hint)}
                   value={values[key]}
                   disabled={busy}
                   onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))}
                 />
               ))}
             </div>
-            <p className="text-sm text-muted-foreground">An empty field is removed from the file.</p>
+            <p className="text-sm text-muted-foreground">{t("An empty field is removed from the file.")}</p>
 
             <div className="flex flex-col gap-2">
               <label className="flex items-center gap-2 text-sm text-foreground">
@@ -141,7 +145,7 @@ export default function PdfMetadataPage() {
                   onChange={(event) => setRemoveDates(event.target.checked)}
                   className="h-4 w-4 accent-accent"
                 />
-                Remove the creation and modification dates
+                {t("Remove the creation and modification dates")}
               </label>
               <label className="flex items-start gap-2 text-sm text-foreground">
                 <input
@@ -152,9 +156,9 @@ export default function PdfMetadataPage() {
                   className="mt-0.5 h-4 w-4 accent-accent"
                 />
                 <span>
-                  Also remove the hidden copy of these properties and the edit history
+                  {t("Also remove the hidden copy of these properties and the edit history")}
                   <span className="block text-muted-foreground">
-                    Editing programs keep a second record that would still show the old values.
+                    {t("Editing programs keep a second record that would still show the old values.")}
                   </span>
                 </span>
               </label>
@@ -172,23 +176,23 @@ export default function PdfMetadataPage() {
                 setRemoveXmp(true);
               }}
             >
-              Clear everything
+              {t("Clear everything")}
             </Button>
           </div>
         </ToolStep>
       )}
 
-      {busy ? (
-        <ToolStep title="Saving">
-          <ProgressBar progress={null} label="Writing properties..." />
-        </ToolStep>
-      ) : (
-        original && (
-          <Button type="button" onClick={handleRun} className="self-start">
-            Save PDF
-          </Button>
-        )
-      )}
+      <ToolAction>
+        {busy ? (
+          <ProgressBar progress={null} label={t("Writing properties...")} onCancel={run.cancel} />
+        ) : (
+          original && (
+            <Button type="button" onClick={handleRun} className="self-start">
+              {t("Save PDF")}
+            </Button>
+          )
+        )}
+      </ToolAction>
     </ToolShell>
   );
 }

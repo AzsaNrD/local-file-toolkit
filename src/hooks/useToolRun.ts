@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { toAppError } from "@/lib/errors";
 import type { OutputFile, RunState } from "@/lib/types";
+import { translate } from "@/lib/i18n";
 
 const IDLE_STATE: RunState = {
   status: "idle",
@@ -13,31 +15,36 @@ const IDLE_STATE: RunState = {
   elapsedMs: null,
 };
 
+/** Throws once the run was cancelled, which is what stops a page-by-page loop between two pages. */
+export type SetProgress = (progress: number | null, detail?: string) => void;
+
 /** The one run-state machine every tool page uses (PRD Section 7.2). */
 export function useToolRun() {
   const [state, setState] = useState<RunState>(IDLE_STATE);
-  const runId = useRef(0);
-
-  const setProgress = useCallback((progress: number | null, detail?: string) => {
-    setState((current) => ({
-      ...current,
-      progress,
-      // Calls that only report a percentage leave the batch readout as it was.
-      detail: detail === undefined ? current.detail : detail,
-    }));
-  }, []);
+  const active = useRef<AbortController | null>(null);
 
   const run = useCallback(
-    async (
-      task: (setProgress: (progress: number | null, detail?: string) => void) => Promise<OutputFile[]>,
-    ) => {
-      const thisRun = ++runId.current;
+    async (task: (setProgress: SetProgress, signal: AbortSignal) => Promise<OutputFile[]>) => {
+      active.current?.abort();
+      const controller = new AbortController();
+      const { signal } = controller;
+      active.current = controller;
       const startedAt = performance.now();
-      setState({ status: "running", progress: null, detail: null, outputs: [], error: null, elapsedMs: null });
+      setState({ ...IDLE_STATE, status: "running" });
+
+      const setProgress: SetProgress = (progress, detail) => {
+        signal.throwIfAborted();
+        setState((current) => ({
+          ...current,
+          progress,
+          // Calls that only report a percentage leave the batch readout as it was.
+          detail: detail === undefined ? current.detail : detail,
+        }));
+      };
 
       try {
-        const outputs = await task(setProgress);
-        if (runId.current !== thisRun) return; // superseded by a reset() or a newer run
+        const outputs = await task(setProgress, signal);
+        if (signal.aborted) return;
         setState({
           status: "success",
           progress: 100,
@@ -47,24 +54,27 @@ export function useToolRun() {
           elapsedMs: performance.now() - startedAt,
         });
       } catch (thrown) {
-        if (runId.current !== thisRun) return;
-        setState({
-          status: "error",
-          progress: null,
-          detail: null,
-          outputs: [],
-          error: toAppError(thrown),
-          elapsedMs: null,
-        });
+        if (signal.aborted) return;
+        setState({ ...IDLE_STATE, status: "error", error: toAppError(thrown) });
       }
     },
-    [setProgress],
+    [],
   );
 
+  /** Back to the form, stopping any work. The page keeps its files and options. */
   const reset = useCallback(() => {
-    runId.current += 1;
+    active.current?.abort();
+    active.current = null;
     setState(IDLE_STATE);
   }, []);
 
-  return { ...state, run, reset };
+  const cancel = useCallback(() => {
+    reset();
+    toast(translate("Stopped. Your files and settings are still here."));
+  }, [reset]);
+
+  // Leaving the page stops the work too, so no converter keeps running for a result nobody sees.
+  useEffect(() => () => active.current?.abort(), []);
+
+  return { ...state, run, reset, cancel };
 }

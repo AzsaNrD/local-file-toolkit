@@ -1,3 +1,5 @@
+import { msg, type Msg } from "@/lib/i18n";
+
 /**
  * Removes embedded metadata (EXIF, GPS, XMP, IPTC, comments) from JPEG, PNG,
  * and WebP files by rewriting the container, not by re-encoding the pixels,
@@ -8,8 +10,7 @@ export type MetadataImageType = "image/jpeg" | "image/png" | "image/webp";
 
 export interface MetadataFindings {
   /** Plain-language labels for what was found, in file order, without duplicates. */
-  items: string[];
-  hasGps: boolean;
+  items: Msg[];
   /** JPEG only: a rotated phone photo keeps its orientation flag so it does not turn sideways. */
   keptOrientation: boolean;
 }
@@ -67,18 +68,16 @@ export function processImageMetadata(bytes: Uint8Array, write: boolean): Metadat
     output: write ? output : null,
     findings: {
       items: [...collector.items],
-      hasGps: collector.hasGps,
       keptOrientation: collector.keptOrientation,
     },
   };
 }
 
 class Collector {
-  items = new Set<string>();
-  hasGps = false;
+  items = new Set<Msg>();
   keptOrientation = false;
 
-  add(label: string): void {
+  add(label: Msg): void {
     this.items.add(label);
   }
 }
@@ -193,31 +192,30 @@ function processJpeg(bytes: Uint8Array, write: boolean, found: Collector): Uint8
     if (marker === 0xe1) {
       keep = false;
       if (payload.startsWith("Exif\0\0")) {
-        found.add("EXIF data (camera, date, settings)");
+        found.add(msg("EXIF data (camera, date, settings)"));
         const tiff = readTiff(bytes, pos + 10);
         if (tiff.hasGps) {
-          found.hasGps = true;
-          found.add("GPS location");
+          found.add(msg("GPS location"));
         }
         if (tiff.orientation > 1 && tiff.orientation <= 8) orientation = tiff.orientation;
       } else if (payload.startsWith("http://ns.adobe.com/xap/1.0/")) {
-        found.add("XMP data");
+        found.add(msg("XMP data"));
       } else {
-        found.add("Other embedded data");
+        found.add(msg("Other embedded data"));
       }
     } else if (marker === 0xe2) {
       // Keep the color profile; drop the multi-picture block, whose offsets break once anything moves.
       keep = payload.startsWith("ICC_PROFILE\0");
-      if (!keep) found.add("Other embedded data");
+      if (!keep) found.add(msg("Other embedded data"));
     } else if (marker === 0xed) {
       keep = false;
-      found.add("IPTC data (captions, credits)");
+      found.add(msg("IPTC data (captions, credits)"));
     } else if (marker === 0xfe) {
       keep = false;
-      found.add("Comment");
+      found.add(msg("Comment"));
     } else if (marker >= 0xe3 && marker <= 0xef && marker !== 0xee) {
       keep = false; // 0xee is Adobe color-transform info: needed to decode CMYK/YCCK correctly
-      found.add("Other embedded data");
+      found.add(msg("Other embedded data"));
     }
 
     if (keep && write) kept.push(segment);
@@ -255,20 +253,19 @@ function processPng(bytes: Uint8Array, write: boolean, found: Collector): Uint8A
     let keep = true;
     if (type === "tEXt" || type === "zTXt") {
       keep = false;
-      found.add("Text comments");
+      found.add(msg("Text comments"));
     } else if (type === "iTXt") {
       keep = false;
-      found.add(ascii(bytes, pos + 8, 17) === "XML:com.adobe.xmp" ? "XMP data" : "Text comments");
+      found.add(ascii(bytes, pos + 8, 17) === "XML:com.adobe.xmp" ? msg("XMP data") : msg("Text comments"));
     } else if (type === "eXIf") {
       keep = false;
-      found.add("EXIF data (camera, date, settings)");
+      found.add(msg("EXIF data (camera, date, settings)"));
       if (readTiff(bytes, pos + 8).hasGps) {
-        found.hasGps = true;
-        found.add("GPS location");
+        found.add(msg("GPS location"));
       }
     } else if (type === "tIME") {
       keep = false;
-      found.add("Modification time");
+      found.add(msg("Modification time"));
     }
 
     if (keep && write) kept.push(bytes.subarray(pos, end));
@@ -299,14 +296,13 @@ function processWebp(bytes: Uint8Array, write: boolean, found: Collector): Uint8
     const chunkEnd = Math.min(end, bytes.length);
 
     if (fourcc === "EXIF") {
-      found.add("EXIF data (camera, date, settings)");
+      found.add(msg("EXIF data (camera, date, settings)"));
       const hasPrefix = ascii(bytes, pos + 8, 6) === "Exif\0\0";
       if (readTiff(bytes, pos + 8 + (hasPrefix ? 6 : 0)).hasGps) {
-        found.hasGps = true;
-        found.add("GPS location");
+        found.add(msg("GPS location"));
       }
     } else if (fourcc === "XMP ") {
-      found.add("XMP data");
+      found.add(msg("XMP data"));
     } else if (write) {
       let chunk = bytes.subarray(pos, chunkEnd);
       if (fourcc === "VP8X" && size >= 1) {

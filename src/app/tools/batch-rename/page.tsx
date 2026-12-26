@@ -11,7 +11,7 @@ import {
   type RenameOptions,
   type SpaceMode,
 } from "@/lib/rename";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { ResultPanel } from "@/components/ResultPanel";
@@ -21,28 +21,31 @@ import { Select } from "@/components/ui/Select";
 import { useToolRun } from "@/hooks/useToolRun";
 import { useStoredState } from "@/hooks/useStoredState";
 import type { OutputFile } from "@/lib/types";
+import { useT } from "@/hooks/useT";
+import { msg, type Msg } from "@/lib/i18n";
 
 const tool = getToolBySlug("batch-rename")!;
 
-const CASE_OPTIONS: { value: CaseMode; label: string }[] = [
-  { value: "keep", label: "Keep as is" },
-  { value: "lower", label: "all lowercase" },
-  { value: "upper", label: "ALL UPPERCASE" },
-  { value: "title", label: "Each Word Capitalised" },
+const CASE_OPTIONS: { value: CaseMode; label: Msg }[] = [
+  { value: "keep", label: msg("Keep as is") },
+  { value: "lower", label: msg("all lowercase") },
+  { value: "upper", label: msg("ALL UPPERCASE") },
+  { value: "title", label: msg("Each Word Capitalised") },
 ];
-const SPACE_OPTIONS: { value: SpaceMode; label: string }[] = [
-  { value: "keep", label: "Keep spaces" },
-  { value: "dash", label: "Replace with -" },
-  { value: "underscore", label: "Replace with _" },
+const SPACE_OPTIONS: { value: SpaceMode; label: Msg }[] = [
+  { value: "keep", label: msg("Keep spaces") },
+  { value: "dash", label: msg("Replace with -") },
+  { value: "underscore", label: msg("Replace with _") },
 ];
-const POSITION_OPTIONS: { value: NumberPosition; label: string }[] = [
-  { value: "after", label: "After the name" },
-  { value: "before", label: "Before the name" },
+const POSITION_OPTIONS: { value: NumberPosition; label: Msg }[] = [
+  { value: "after", label: msg("After the name") },
+  { value: "before", label: msg("Before the name") },
 ];
 
 const PREVIEW_ROWS = 50;
 
 export default function BatchRenamePage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const [options, setOptions] = useState<RenameOptions>(DEFAULT_RENAME_OPTIONS);
   // The choices people repeat between sessions; the name text itself is specific to one batch.
@@ -84,11 +87,13 @@ export default function BatchRenamePage() {
   if (run.status === "success") {
     return (
       <ToolShell tool={tool}>
-        <ToolStep title="Result">
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={null}
             zipFilename="renamed-files.zip"
+            onEdit={run.reset}
+            editLabel={t("Back to editing")}
             onReset={handleReset}
           />
         </ToolStep>
@@ -98,13 +103,12 @@ export default function BatchRenamePage() {
 
   return (
     <ToolShell tool={tool} error={run.status === "error" ? run.error : null}>
-      <ToolStep title="Step 1: Files">
+      <ToolStep title={t("Files")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
             multiple
             maxFiles={tool.maxFiles}
-            maxFileSizeMB={tool.maxFileSizeMB}
             currentCount={items.length}
             onAccepted={(files) =>
               setItems((current) => [...current, ...files.map((f) => ({ id: crypto.randomUUID(), file: f }))])
@@ -119,7 +123,7 @@ export default function BatchRenamePage() {
           />
           {items.length > 1 && (
             <p className="text-sm text-muted-foreground">
-              Numbers follow the order of this list. Use the arrows to change it.
+              {t("Numbers follow the order of this list. Use the arrows to change it.")}
             </p>
           )}
         </div>
@@ -127,33 +131,33 @@ export default function BatchRenamePage() {
 
       {items.length > 0 && (
         <>
-          <ToolStep title="Step 2: Rules">
+          <ToolStep title={t("Rules")}>
             <div className="flex flex-col gap-5">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Input
-                  label="New name for every file"
-                  hint="Leave empty to keep each file's own name. The extension is never changed."
+                  label={t("New name for every file")}
+                  hint={t("Leave empty to keep each file's own name. The extension is never changed.")}
                   value={options.newBase}
                   onChange={(event) => set("newBase", event.target.value)}
                 />
                 <div className="grid grid-cols-2 gap-3">
-                  <Input label="Add before" value={options.prefix} onChange={(event) => set("prefix", event.target.value)} />
-                  <Input label="Add after" value={options.suffix} onChange={(event) => set("suffix", event.target.value)} />
+                  <Input label={t("Add before")} value={options.prefix} onChange={(event) => set("prefix", event.target.value)} />
+                  <Input label={t("Add after")} value={options.suffix} onChange={(event) => set("suffix", event.target.value)} />
                 </div>
-                <Input label="Find" value={options.find} onChange={(event) => set("find", event.target.value)} />
+                <Input label={t("Find")} value={options.find} onChange={(event) => set("find", event.target.value)} />
                 <Input
-                  label="Replace with"
+                  label={t("Replace with")}
                   value={options.replaceWith}
                   onChange={(event) => set("replaceWith", event.target.value)}
                 />
                 <Select
-                  label="Letter case"
+                  label={t("Letter case")}
                   options={CASE_OPTIONS}
                   value={caseMode}
                   onChange={(event) => setCaseMode(event.target.value as CaseMode)}
                 />
                 <Select
-                  label="Spaces"
+                  label={t("Spaces")}
                   options={SPACE_OPTIONS}
                   value={spaces}
                   onChange={(event) => setSpaces(event.target.value as SpaceMode)}
@@ -161,7 +165,7 @@ export default function BatchRenamePage() {
               </div>
 
               <fieldset className="flex flex-col gap-3 rounded-md border border-border p-3">
-                <legend className="px-1 text-sm font-medium text-foreground">Numbering</legend>
+                <legend className="px-1 text-sm font-medium text-foreground">{t("Numbering")}</legend>
                 <label className="flex items-center gap-2 text-sm text-foreground">
                   <input
                     type="checkbox"
@@ -169,12 +173,12 @@ export default function BatchRenamePage() {
                     onChange={(event) => set("numbering", event.target.checked)}
                     className="h-4 w-4 accent-accent"
                   />
-                  Add a running number
+                  {t("Add a running number")}
                 </label>
                 {options.numbering && (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <Input
-                      label="Start at"
+                      label={t("Start at")}
                       type="number"
                       min={0}
                       value={options.numberStart}
@@ -182,7 +186,7 @@ export default function BatchRenamePage() {
                       className="font-mono tabular-nums"
                     />
                     <Input
-                      label="Digits"
+                      label={t("Digits")}
                       type="number"
                       min={1}
                       max={8}
@@ -193,7 +197,7 @@ export default function BatchRenamePage() {
                       className="font-mono tabular-nums"
                     />
                     <Select
-                      label="Position"
+                      label={t("Position")}
                       options={POSITION_OPTIONS}
                       value={options.numberPosition}
                       onChange={(event) => set("numberPosition", event.target.value as NumberPosition)}
@@ -209,16 +213,16 @@ export default function BatchRenamePage() {
                   onChange={(event) => set("lowerCaseExtension", event.target.checked)}
                   className="h-4 w-4 accent-accent"
                 />
-                Make extensions lowercase (.JPG becomes .jpg)
+                {t("Make extensions lowercase (.JPG becomes .jpg)")}
               </label>
             </div>
           </ToolStep>
 
-          <ToolStep title="Preview">
+          <ToolStep title={t("Preview")}>
             <div className="flex flex-col gap-3">
               <p role="status" className="font-mono text-sm tabular-nums text-muted-foreground">
-                {changedCount} of {items.length} file{items.length === 1 ? "" : "s"} will change
-                {duplicates > 0 ? ` · ${duplicates} got a number added to avoid a clash` : ""}
+                {t("{changedCount} of {itemsCount} file{s} will change", { changedCount, itemsCount: items.length, s: items.length === 1 ? "" : "s" })}
+                {duplicates > 0 && " · " + t("{duplicates} got a number added to avoid a clash", { duplicates })}
               </p>
               <ul className="flex flex-col gap-1.5">
                 {plan.slice(0, PREVIEW_ROWS).map((entry, index) => (
@@ -227,22 +231,24 @@ export default function BatchRenamePage() {
                     className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border border-border bg-surface px-3 py-2 text-sm"
                   >
                     <span className="min-w-0 break-all text-muted-foreground">{entry.original}</span>
-                    <ArrowRight aria-label="becomes" className="h-4 w-4 shrink-0 text-accent" />
+                    <ArrowRight aria-label={t("becomes")} className="h-4 w-4 shrink-0 text-accent" />
                     <span className="min-w-0 break-all font-mono text-foreground">{entry.renamed}</span>
                   </li>
                 ))}
               </ul>
               {plan.length > PREVIEW_ROWS && (
                 <p className="text-sm text-muted-foreground">
-                  And {plan.length - PREVIEW_ROWS} more, renamed by the same rules.
+                  {t("And {count} more, renamed by the same rules.", { count: plan.length - PREVIEW_ROWS })}
                 </p>
               )}
             </div>
           </ToolStep>
 
-          <Button type="button" disabled={changedCount === 0} hint="No names would change yet. Edit the pattern or the names." onClick={handleRun} className="self-start">
-            {changedCount === 0 ? "Nothing to rename yet" : `Rename ${changedCount} file${changedCount === 1 ? "" : "s"}`}
-          </Button>
+          <ToolAction>
+            <Button type="button" disabled={changedCount === 0} hint={t("No names would change yet. Edit the pattern or the names.")} onClick={handleRun}>
+              {changedCount === 0 ? t("Nothing to rename yet") : t("Rename {changedCount} file{s}", { changedCount, s: changedCount === 1 ? "" : "s" })}
+            </Button>
+          </ToolAction>
         </>
       )}
     </ToolShell>

@@ -3,14 +3,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useDropzone, type FileRejection } from "react-dropzone";
 import { UploadCloud } from "lucide-react";
-import { formatBytes } from "@/lib/format";
 import { takeHandoff } from "@/lib/handoff";
+import { recordRecent } from "@/hooks/useToolShortcuts";
+import { usePathname } from "next/navigation";
+import { useT } from "@/hooks/useT";
+import { translate } from "@/lib/i18n";
 
 export interface FileDropzoneProps {
   accept: Record<string, string[]>;
   multiple: boolean;
   maxFiles: number;
-  maxFileSizeMB: number;
   /** How many files the caller already holds, so a fresh drop can top up to maxFiles. */
   currentCount: number;
   onAccepted: (files: File[]) => void;
@@ -19,21 +21,15 @@ export interface FileDropzoneProps {
   unsupportedTypeHint?: string;
 }
 
-function describeRejection(
-  rejection: FileRejection,
-  maxFileSizeMB: number,
-  unsupportedTypeHint?: string,
-): string {
+function describeRejection(rejection: FileRejection, unsupportedTypeHint?: string): string {
   const reasons = rejection.errors.map((error) => {
     switch (error.code) {
       case "file-invalid-type":
         return unsupportedTypeHint
-          ? `unsupported file type. ${unsupportedTypeHint}`
-          : "unsupported file type";
-      case "file-too-large":
-        return `larger than the ${maxFileSizeMB} MB limit`;
+          ? `${translate("unsupported file type")}. ${unsupportedTypeHint}`
+          : translate("unsupported file type");
       case "too-many-files":
-        return "too many files at once";
+        return translate("too many files at once");
       default:
         return error.message;
     }
@@ -45,20 +41,26 @@ export function FileDropzone({
   accept,
   multiple,
   maxFiles,
-  maxFileSizeMB,
   currentCount,
-  onAccepted,
+  onAccepted: passOn,
   disabled,
   unsupportedTypeHint,
 }: FileDropzoneProps) {
+  const t = useT();
+  const pathname = usePathname();
+  const onAccepted = useCallback(
+    (files: File[]) => {
+      if (pathname.startsWith("/tools/")) recordRecent(pathname.split("/")[2]);
+      passOn(files);
+    },
+    [pathname, passOn],
+  );
   const [error, setError] = useState<string | null>(null);
 
   const onDrop = useCallback(
     (accepted: File[], rejections: FileRejection[]) => {
       if (rejections.length > 0) {
-        setError(
-          rejections.map((r) => describeRejection(r, maxFileSizeMB, unsupportedTypeHint)).join("; "),
-        );
+        setError(rejections.map((r) => describeRejection(r, unsupportedTypeHint)).join("; "));
       } else {
         setError(null);
       }
@@ -67,19 +69,19 @@ export function FileDropzone({
 
       const room = multiple ? Math.max(0, maxFiles - currentCount) : 1;
       if (room <= 0) {
-        setError(`You already have the maximum of ${maxFiles} files for this tool.`);
+        setError(translate("You already have the maximum of {maxFiles} files for this tool.", { maxFiles }));
         return;
       }
 
       const toAdd = accepted.slice(0, room);
       if (toAdd.length < accepted.length) {
         setError(
-          `Only added ${toAdd.length} of ${accepted.length} files: the limit for this tool is ${maxFiles}.`,
+          translate("Only added {added} of {total} files: the limit for this tool is {maxFiles}.", { added: toAdd.length, total: accepted.length, maxFiles }),
         );
       }
       onAccepted(toAdd);
     },
-    [multiple, maxFiles, currentCount, maxFileSizeMB, onAccepted, unsupportedTypeHint],
+    [multiple, maxFiles, currentCount, onAccepted, unsupportedTypeHint],
   );
 
   // Files sent here from another tool's result ("Use in another tool") arrive as if dropped.
@@ -99,7 +101,6 @@ export function FileDropzone({
     accept,
     multiple,
     maxFiles: multiple ? maxFiles : 1,
-    maxSize: maxFileSizeMB * 1024 * 1024,
     disabled,
     onDrop,
   });
@@ -108,34 +109,20 @@ export function FileDropzone({
 
   const handlePastedFiles = useCallback(
     (files: File[]) => {
-      const maxBytes = maxFileSizeMB * 1024 * 1024;
-      const tooLarge = files.filter((file) => file.size > maxBytes);
-      const valid = files.filter((file) => file.size <= maxBytes);
-
-      if (tooLarge.length > 0) {
-        setError(
-          tooLarge
-            .map((file) => `${file.name || "Pasted image"}: larger than the ${maxFileSizeMB} MB limit`)
-            .join("; "),
-        );
-      } else {
-        setError(null);
-      }
-      if (valid.length === 0) return;
-
+      setError(null);
       const room = multiple ? Math.max(0, maxFiles - currentCount) : 1;
       if (room <= 0) {
-        setError(`You already have the maximum of ${maxFiles} files for this tool.`);
+        setError(translate("You already have the maximum of {maxFiles} files for this tool.", { maxFiles }));
         return;
       }
 
-      const toAdd = valid.slice(0, room);
-      if (toAdd.length < valid.length) {
-        setError(`Only added ${toAdd.length} of ${valid.length} files: the limit for this tool is ${maxFiles}.`);
+      const toAdd = files.slice(0, room);
+      if (toAdd.length < files.length) {
+        setError(translate("Only added {added} of {total} files: the limit for this tool is {maxFiles}.", { added: toAdd.length, total: files.length, maxFiles }));
       }
       onAccepted(toAdd);
     },
-    [maxFileSizeMB, multiple, maxFiles, currentCount, onAccepted],
+    [multiple, maxFiles, currentCount, onAccepted],
   );
 
   // PRD 10.3 (SHOULD): pasting a copied/screenshotted image should work like
@@ -156,24 +143,37 @@ export function FileDropzone({
   }, [disabled, acceptsImages, handlePastedFiles]);
 
   const extensions = Object.values(accept).flat().join(", ");
+  // Once there is a file, the drop area steps back to one line so the work gets the room.
+  const small = currentCount > 0;
 
   return (
     <div className="flex flex-col gap-2">
       <div
         {...getRootProps({ role: "button" })}
-        className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed px-6 py-10 text-center transition-colors duration-150 focus-ring ${
+        className={`flex cursor-pointer items-center justify-center rounded-md border-dashed text-center transition-colors duration-150 focus-ring ${
+          small ? "min-h-11 gap-2 border px-3 py-2" : "flex-col gap-2 border-2 px-6 py-14"
+        } ${
           isDragActive ? "border-accent bg-accent/10 shadow-glow" : "border-border-strong bg-surface"
         } ${disabled ? "pointer-events-none opacity-50" : ""}`}
       >
         <input {...getInputProps()} />
-        <UploadCloud aria-hidden="true" className={`h-8 w-8 ${isDragActive ? "text-accent" : "text-muted-foreground"}`} />
-        <p className="text-sm font-medium text-foreground">
-          Drag files here, click to browse{acceptsImages ? ", or paste an image" : ""}
-        </p>
-        <p className="text-sm text-muted-foreground">
-          Accepted: {extensions || "any file type"} &middot; Up to {formatBytes(maxFileSizeMB * 1024 * 1024)} per file
-          {multiple ? ` · up to ${maxFiles} files` : ""}
-        </p>
+        <UploadCloud
+          aria-hidden="true"
+          className={`shrink-0 ${small ? "h-4 w-4" : "h-8 w-8"} ${isDragActive ? "text-accent" : "text-muted-foreground"}`}
+        />
+        {small ? (
+          <p className="text-sm font-medium text-foreground">{multiple ? t("Add more files") : t("Choose another file")}</p>
+        ) : (
+          <>
+            <p className="text-sm font-medium text-foreground">
+              {acceptsImages ? t("Drag files here, click to browse, or paste an image") : t("Drag files here, click to browse")}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              {t("Accepted:")}{" "}{extensions || t("any file type")}
+              {multiple ? " · " + t("up to {maxFiles} files", { maxFiles }) : ""}
+            </p>
+          </>
+        )}
       </div>
       {error && (
         <p role="alert" className="text-sm text-danger">

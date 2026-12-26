@@ -1,6 +1,7 @@
 import { PDFDocument } from "pdf-lib";
-import { errors, type AppError } from "@/lib/errors";
+import { errors, toAppError, type AppError } from "@/lib/errors";
 import type { OutputFile } from "@/lib/types";
+import { scrubDocument, type ScrubOptions } from "./scrub";
 
 export type LoadPdfResult = { ok: true; doc: PDFDocument } | { ok: false; error: AppError };
 
@@ -9,7 +10,15 @@ export function basenameOf(filename: string): string {
   return filename.replace(/\.pdf$/i, "");
 }
 
-export async function savePdfAsOutputFile(doc: PDFDocument, name: string): Promise<OutputFile> {
+/** The one way every tool writes a PDF, so nothing that was removed can stay behind in the file. */
+export async function savePdfAsOutputFile(
+  doc: PDFDocument,
+  name: string,
+  options: ScrubOptions = {},
+): Promise<OutputFile> {
+  // Fonts and images only become real objects on flush, and the scrub has to see them.
+  await doc.flush();
+  scrubDocument(doc, options);
   const bytes = await doc.save();
   return {
     name,
@@ -48,6 +57,8 @@ export async function loadPdf(
     if (/encrypt/i.test(message)) {
       return { ok: false, error: errors.encryptedPdf(message) };
     }
+    const failure = toAppError(thrown);
+    if (failure.code === "OUT_OF_MEMORY") return { ok: false, error: failure };
     // Any other failure (e.g. pdf-lib "recovering" a badly malformed file
     // far enough to throw a totally unrelated-looking error, like "Cannot
     // read properties of undefined (reading 'Pages')") still means this

@@ -4,18 +4,22 @@ import { useEffect, useRef, useState } from "react";
 import { Info } from "lucide-react";
 import { getToolBySlug } from "@/lib/tools";
 import { signPdf, type SignTarget } from "@/lib/pdf/sign";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { ProgressBar } from "@/components/ProgressBar";
 import { ResultPanel } from "@/components/ResultPanel";
-import { SignaturePad } from "@/components/SignaturePad";
+import { SignaturePad, type SignatureDrawing } from "@/components/SignaturePad";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Slider } from "@/components/ui/Slider";
 import { Button } from "@/components/ui/Button";
 import { useToolRun } from "@/hooks/useToolRun";
+import { useUnsavedWork } from "@/hooks/useUnsavedWork";
 import { usePdfPagePreview } from "@/hooks/usePdfPagePreview";
+import { PageImage, Pager, PreviewPane } from "@/components/PagePreview";
+import { useT } from "@/hooks/useT";
+import { msg, type Msg } from "@/lib/i18n";
 
 const tool = getToolBySlug("sign-pdf")!;
 
@@ -24,11 +28,11 @@ type PageChoice = "last" | "first" | "page" | "all";
 
 const SIGNATURE_IMAGE_ACCEPT = { "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"] };
 
-const PAGE_CHOICE_OPTIONS: { value: PageChoice; label: string }[] = [
-  { value: "last", label: "Last page" },
-  { value: "first", label: "First page" },
-  { value: "page", label: "A specific page" },
-  { value: "all", label: "Every page" },
+const PAGE_CHOICE_OPTIONS: { value: PageChoice; label: Msg }[] = [
+  { value: "last", label: msg("Last page") },
+  { value: "first", label: msg("First page") },
+  { value: "page", label: msg("A specific page") },
+  { value: "all", label: msg("Every page") },
 ];
 
 interface Signature {
@@ -47,9 +51,11 @@ async function readImageAspect(blob: Blob): Promise<number> {
 }
 
 export default function SignPdfPage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const [source, setSource] = useState<SignatureSource>("draw");
   const [signature, setSignature] = useState<Signature | null>(null);
+  const [drawing, setDrawing] = useState<SignatureDrawing | null>(null);
   const [pageChoice, setPageChoice] = useState<PageChoice>("last");
   const [specificPage, setSpecificPage] = useState(1);
   const [centerX, setCenterX] = useState(0.75);
@@ -60,9 +66,10 @@ export default function SignPdfPage() {
   const stageRef = useRef<HTMLDivElement>(null);
 
   const file = items[0]?.file ?? null;
-  const previewPage = pageChoice === "last" ? 0 : pageChoice === "page" ? specificPage : 1;
-  const preview = usePdfPagePreview(file, previewPage);
-  const pageCount = preview.pageCount;
+  const previewPage = pageChoice === "last" ? 0 : pageChoice === "first" ? 1 : specificPage;
+  const shown = usePdfPagePreview(file, previewPage);
+  const pageCount = shown.pageCount;
+  useUnsavedWork(file ? signature : null, run.status === "success");
 
   // Free the signature's object URL when it is replaced or the page closes.
   useEffect(() => {
@@ -87,6 +94,13 @@ export default function SignPdfPage() {
   function clearFile() {
     run.reset();
     setItems([]);
+  }
+
+  /** Turning the page also says which page to sign, unless every page is signed. */
+  function showPage(page: number) {
+    setSpecificPage(page);
+    if (pageChoice === "all") return;
+    setPageChoice(page === pageCount ? "last" : page === 1 ? "first" : "page");
   }
 
   // The signature is kept whole inside the page, the same way signPdf clamps it.
@@ -135,17 +149,77 @@ export default function SignPdfPage() {
   function handleReset() {
     clearFile();
     setSignature(null);
+    setDrawing(null);
     run.reset();
   }
 
+  const running = run.status === "running";
+  const pageInvalid = pageChoice === "page" && pageCount !== undefined && specificPage > pageCount;
+  const preview = file ? (
+    <PreviewPane
+      note={
+        !signature
+          ? t("Go to the page to sign, then draw or upload your signature.")
+          : t("Drag the signature, or click where it should go.") + (pageChoice === "all" ? " " + t("The same spot is used on every page.") : "")
+      }
+      toolbar={
+        <Pager
+          page={pageChoice === "last" ? (pageCount ?? 1) : previewPage}
+          pageCount={pageCount ?? 0}
+          onPage={showPage}
+          disabled={running}
+        />
+      }
+    >
+      <PageImage
+        url={shown.url}
+        alt={t("Page {number} of the PDF", { number: shown.pageNumber ?? "" })}
+        loading={shown.loading}
+        failed={shown.failed}
+        stageProps={{
+          ref: stageRef,
+          className: signature ? "touch-none select-none" : "",
+          onPointerDown: (event) => {
+            if (running || !signature) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            dragging.current = true;
+            moveTo(event.clientX, event.clientY);
+          },
+          onPointerMove: (event) => {
+            if (dragging.current) moveTo(event.clientX, event.clientY);
+          },
+          onPointerUp: () => {
+            dragging.current = false;
+          },
+          onPointerCancel: () => {
+            dragging.current = false;
+          },
+        }}
+      >
+        {signature && (
+          // eslint-disable-next-line @next/next/no-img-element -- local object URL
+          <img
+            src={signature.url}
+            alt={t("Your signature, shown where it will be placed")}
+            draggable={false}
+            style={{ left: `${centerX * 100}%`, top: `${centerY * 100}%`, width: `${widthPercent}%` }}
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 outline outline-1 outline-dashed outline-accent"
+          />
+        )}
+      </PageImage>
+    </PreviewPane>
+  ) : undefined;
+
   if (run.status === "success") {
     return (
-      <ToolShell tool={tool}>
-        <ToolStep title="Result">
+      <ToolShell tool={tool} preview={preview} previewLocked>
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={run.elapsedMs}
             inputSizeBytes={file?.size}
+            onEdit={run.reset}
+            editLabel={t("Back to editing")}
             onReset={handleReset}
           />
         </ToolStep>
@@ -153,18 +227,14 @@ export default function SignPdfPage() {
     );
   }
 
-  const running = run.status === "running";
-  const pageInvalid = pageChoice === "page" && pageCount !== undefined && specificPage > pageCount;
-
   return (
-    <ToolShell tool={tool} error={run.status === "error" ? run.error : null}>
-      <ToolStep title="Step 1: File">
+    <ToolShell tool={tool} preview={preview} error={run.status === "error" ? run.error : null}>
+      <ToolStep title={t("File")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
             multiple={false}
             maxFiles={1}
-            maxFileSizeMB={tool.maxFileSizeMB}
             currentCount={items.length}
             onAccepted={(files) => {
               if (run.status === "error") run.reset();
@@ -177,17 +247,16 @@ export default function SignPdfPage() {
       </ToolStep>
 
       {file && (
-        <ToolStep title="Step 2: Signature">
+        <ToolStep title={t("Signature")}>
           <div className="flex flex-col gap-4">
             <div className="flex items-start gap-2 rounded-md border border-border bg-muted p-3 text-sm text-foreground">
               <Info aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
               <p>
-                This places a picture of your signature on the page. It is not a certified digital
-                signature, and the file is not locked afterward.
+                {t("This places a picture of your signature on the page. It is not a certified digital signature, and the file is not locked afterward.")}
               </p>
             </div>
             <fieldset className="flex flex-wrap gap-x-6 gap-y-2" disabled={running}>
-              <legend className="mb-1 text-sm font-medium text-foreground">Signature</legend>
+              <legend className="mb-1 text-sm font-medium text-foreground">{t("Signature")}</legend>
               <label className="flex items-center gap-2 text-sm text-foreground">
                 <input
                   type="radio"
@@ -196,10 +265,11 @@ export default function SignPdfPage() {
                   onChange={() => {
                     setSource("draw");
                     setSignature(null);
+                    setDrawing(null);
                   }}
                   className="h-4 w-4 accent-accent"
                 />
-                Draw it
+                {t("Draw it")}
               </label>
               <label className="flex items-center gap-2 text-sm text-foreground">
                 <input
@@ -212,19 +282,25 @@ export default function SignPdfPage() {
                   }}
                   className="h-4 w-4 accent-accent"
                 />
-                Upload an image
+                {t("Upload an image")}
               </label>
             </fieldset>
 
             {source === "draw" ? (
-              <SignaturePad onChange={(blob) => adoptSignature(blob)} disabled={running} />
+              <SignaturePad
+                initial={drawing}
+                onChange={(blob, next) => {
+                  setDrawing(next);
+                  void adoptSignature(blob);
+                }}
+                disabled={running}
+              />
             ) : (
               <div className="flex flex-col gap-2">
                 <FileDropzone
                   accept={SIGNATURE_IMAGE_ACCEPT}
                   multiple={false}
                   maxFiles={1}
-                  maxFileSizeMB={20}
                   currentCount={signature ? 1 : 0}
                   onAccepted={(files) => {
                     const image = files[0];
@@ -238,7 +314,7 @@ export default function SignPdfPage() {
                   disabled={running}
                 />
                 <p className="text-sm text-muted-foreground">
-                  A PNG with a transparent background looks best. A JPEG keeps its white box.
+                  {t("A PNG with a transparent background looks best. A JPEG keeps its white box.")}
                 </p>
               </div>
             )}
@@ -247,86 +323,34 @@ export default function SignPdfPage() {
       )}
 
       {file && signature && (
-        <ToolStep title="Step 3: Place it">
+        <ToolStep title={t("Place it")}>
           <div className="flex flex-col gap-4">
             <Select
-              label="Pages to sign"
+              label={t("Pages to sign")}
               options={PAGE_CHOICE_OPTIONS}
               value={pageChoice}
-              onChange={(event) => setPageChoice(event.target.value as PageChoice)}
+              onChange={(event) => {
+                const choice = event.target.value as PageChoice;
+                if (choice === "all") setSpecificPage(1);
+                setPageChoice(choice);
+              }}
               disabled={running}
             />
             {pageChoice === "page" && (
               <Input
-                label="Page number"
+                label={t("Page number")}
                 type="number"
                 min={1}
                 max={pageCount}
                 value={specificPage}
                 onChange={(event) => setSpecificPage(Math.max(1, Number(event.target.value) || 1))}
-                error={pageInvalid ? `This document has ${pageCount} pages.` : undefined}
+                error={pageInvalid ? t("This document has {pageCount} pages.", { pageCount }) : undefined}
                 disabled={running}
               />
             )}
 
-            <div className="flex flex-col gap-2">
-              <p className="text-sm text-muted-foreground">
-                {pageChoice === "all"
-                  ? "Showing page 1. The same spot is used on every page."
-                  : preview.pageNumber
-                    ? `Showing page ${preview.pageNumber}${pageCount ? ` of ${pageCount}` : ""}.`
-                    : "Loading the page..."}{" "}
-                Drag the signature, or click where it should go.
-              </p>
-              <div
-                ref={stageRef}
-                onPointerDown={(event) => {
-                  if (running) return;
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                  dragging.current = true;
-                  moveTo(event.clientX, event.clientY);
-                }}
-                onPointerMove={(event) => {
-                  if (dragging.current) moveTo(event.clientX, event.clientY);
-                }}
-                onPointerUp={() => {
-                  dragging.current = false;
-                }}
-                onPointerCancel={() => {
-                  dragging.current = false;
-                }}
-                className="relative mx-auto w-full max-w-md touch-none select-none overflow-hidden rounded-md border border-border-strong bg-paper"
-              >
-                {preview.url ? (
-                  // eslint-disable-next-line @next/next/no-img-element -- local data URL rendered by pdf.js, not a remote asset
-                  <img
-                    src={preview.url}
-                    alt={`Page ${preview.pageNumber ?? ""} of the PDF`}
-                    draggable={false}
-                    className={`block w-full ${preview.loading ? "opacity-50" : ""}`}
-                  />
-                ) : (
-                  <div className="flex aspect-[3/4] items-center justify-center font-mono text-sm text-paper-foreground">
-                    {preview.failed ? "This page could not be shown." : "Loading..."}
-                  </div>
-                )}
-                {/* eslint-disable-next-line @next/next/no-img-element -- local object URL */}
-                <img
-                  src={signature.url}
-                  alt="Your signature, shown where it will be placed"
-                  draggable={false}
-                  style={{
-                    left: `${centerX * 100}%`,
-                    top: `${centerY * 100}%`,
-                    width: `${widthPercent}%`,
-                  }}
-                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 outline outline-1 outline-dashed outline-accent"
-                />
-              </div>
-            </div>
-
             <Slider
-              label="Horizontal position"
+              label={t("Horizontal position")}
               min={0}
               max={100}
               step={1}
@@ -336,7 +360,7 @@ export default function SignPdfPage() {
               disabled={running}
             />
             <Slider
-              label="Vertical position"
+              label={t("Vertical position")}
               min={0}
               max={100}
               step={1}
@@ -353,36 +377,36 @@ export default function SignPdfPage() {
               disabled={running}
             />
             <Slider
-              label="Size"
+              label={t("Size")}
               min={8}
               max={60}
               step={1}
               value={widthPercent}
               onChange={setWidthPercent}
-              formatValue={(value) => `${value}% of page width`}
+              formatValue={(value) => t("{value}% of page width", { value })}
               disabled={running}
             />
           </div>
         </ToolStep>
       )}
 
-      {running ? (
-        <ToolStep title="Signing">
-          <ProgressBar progress={null} label="Placing the signature..." />
-        </ToolStep>
-      ) : (
-        file && (
-          <Button
-            type="button"
-            disabled={!canRun || pageInvalid}
-            hint={pageInvalid ? "That page number is past the end of the PDF." : "Draw or upload a signature first."}
-            onClick={handleRun}
-            className="self-start"
-          >
-            Sign PDF
-          </Button>
-        )
-      )}
+      <ToolAction>
+        {running ? (
+          <ProgressBar progress={null} label={t("Placing the signature...")} onCancel={run.cancel} />
+        ) : (
+          file && (
+            <Button
+              type="button"
+              disabled={!canRun || pageInvalid}
+              hint={pageInvalid ? t("That page number is past the end of the PDF.") : t("Draw or upload a signature first.")}
+              onClick={handleRun}
+              className="self-start"
+            >
+              {t("Sign PDF")}
+            </Button>
+          )
+        )}
+      </ToolAction>
     </ToolShell>
   );
 }

@@ -33,6 +33,11 @@ const SIZES: Record<ButtonSize, string> = {
   md: "h-11 min-w-11 px-5 text-sm",
 };
 
+/** The same look for a link, which has to stay a link. */
+export function buttonClasses(variant: ButtonVariant, size: ButtonSize): string {
+  return `${BASE} ${VARIANTS[variant]} ${SIZES[size]}`;
+}
+
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant = "primary", size = "md", className = "", type = "button", hint, ...props },
   ref,
@@ -45,7 +50,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       type={type}
       aria-describedby={showHint ? hintId : undefined}
-      className={`${BASE} ${VARIANTS[variant]} ${SIZES[size]} ${className}`}
+      className={`${buttonClasses(variant, size)} ${className}`}
       {...props}
     />
   );

@@ -91,15 +91,18 @@ function powershellPath(): string {
 /**
  * Runs a PowerShell script that drives an Office app and maps its exit code to an outcome.
  * The script must take a -PidPath parameter and write the Office process id there once the app
- * has started: Office is not a child of the script, so on a timeout that id is the only way to
- * stop a stuck app so it cannot block the next run.
+ * has started: Office is not a child of the script, so on a timeout or a cancelled request that
+ * id is the only way to stop the app so it cannot block the next run.
  */
 export async function runOfficeScript(
   workDir: string,
   script: string,
   scriptArgs: string[],
   timeoutMs: number,
+  signal: AbortSignal,
 ): Promise<OfficeOutcome> {
+  // Cancelled while waiting for its turn: the app is never started.
+  if (signal.aborted) return "timeout";
   const scriptPath = path.join(workDir, "run.ps1");
   const pidPath = path.join(workDir, "office.pid");
   await writeFile(scriptPath, script, "utf8");
@@ -109,6 +112,8 @@ export async function runOfficeScript(
     const finish = (outcome: OfficeOutcome) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop);
       resolve(outcome);
     };
 
@@ -119,7 +124,7 @@ export async function runOfficeScript(
       { windowsHide: true, stdio: "ignore" },
     );
 
-    const timer = setTimeout(async () => {
+    const stop = async () => {
       child.kill();
       try {
         const officePid = Number.parseInt((await readFile(pidPath, "utf8")).trim(), 10);
@@ -128,19 +133,17 @@ export async function runOfficeScript(
         // No pid file means the app never started.
       }
       finish("timeout");
-    }, timeoutMs);
+    };
+    const timer = setTimeout(stop, timeoutMs);
+    signal.addEventListener("abort", stop);
 
     child.on("close", (code) => {
-      clearTimeout(timer);
       if (code === 0) finish("ok");
       else if (code === EXIT_APP_ALREADY_OPEN) finish("app-already-open");
       else if (code === EXIT_COULD_NOT_OPEN) finish("could-not-open");
       else finish("failed");
     });
-    child.on("error", () => {
-      clearTimeout(timer);
-      finish("failed");
-    });
+    child.on("error", () => finish("failed"));
   });
 }
 
@@ -159,6 +162,7 @@ export function convertPdfWithWord(
   outputPath: string,
   officeVersion: string,
   timeoutMs: number,
+  signal: AbortSignal,
 ): Promise<OfficeOutcome> {
   return runExclusive(() =>
     runOfficeScript(
@@ -166,6 +170,7 @@ export function convertPdfWithWord(
       CONVERT_SCRIPT,
       ["-InputPath", inputPath, "-OutputPath", outputPath, "-OfficeVersion", officeVersion],
       timeoutMs,
+      signal,
     ),
   );
 }

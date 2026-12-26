@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { useT } from "@/hooks/useT";
 
 export interface LightboxProps {
   src: string;
@@ -11,13 +12,11 @@ export interface LightboxProps {
 
 /** A single enlarged preview, dismissed by Escape, a backdrop click, or the close button. */
 export function Lightbox({ src, alt, onClose }: LightboxProps) {
+  const t = useT();
   const closeButtonRef = useRef<HTMLButtonElement>(null);
-  // Parents pass a fresh inline callback every render; reading it through a
-  // ref keeps the effect below from re-running (and re-grabbing focus) each time.
-  const onCloseRef = useRef(onClose);
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  });
+  // The parent takes the preview off the page, so it is only told once the fade has finished.
+  const [closing, setClosing] = useState(false);
+  const close = () => setClosing(true);
 
   useEffect(() => {
     // Restore focus to whatever opened the preview once it closes.
@@ -29,7 +28,7 @@ export function Lightbox({ src, alt, onClose }: LightboxProps) {
     // The only focusable element is the close button, so Tab has nowhere
     // useful to go: keep it on the button instead of leaking behind the dialog.
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onCloseRef.current();
+      if (event.key === "Escape") setClosing(true);
       if (event.key === "Tab") {
         event.preventDefault();
         closeButtonRef.current?.focus();
@@ -49,14 +48,20 @@ export function Lightbox({ src, alt, onClose }: LightboxProps) {
       role="dialog"
       aria-modal="true"
       aria-label={alt}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-background/90 p-6"
-      onClick={onClose}
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-background/90 p-6 ${
+        closing ? "animate-fade-out" : "animate-fade-in"
+      }`}
+      onClick={close}
+      onAnimationEnd={(event) => {
+        // The picture's own animation bubbles up here too.
+        if (closing && event.target === event.currentTarget) onClose();
+      }}
     >
       <button
         ref={closeButtonRef}
         type="button"
-        aria-label="Close preview"
-        onClick={onClose}
+        aria-label={t("Close preview")}
+        onClick={close}
         className="absolute right-4 top-4 inline-flex h-11 w-11 items-center justify-center rounded-md border border-border-strong bg-surface text-foreground hover:border-accent hover:text-accent focus-ring"
       >
         <X aria-hidden="true" className="h-5 w-5" />
@@ -66,7 +71,7 @@ export function Lightbox({ src, alt, onClose }: LightboxProps) {
         src={src}
         alt={alt}
         onClick={(event) => event.stopPropagation()}
-        className="max-h-full max-w-full rounded-md border border-border object-contain"
+        className="animate-zoom-in max-h-full max-w-full rounded-md border border-border object-contain"
       />
     </div>
   );

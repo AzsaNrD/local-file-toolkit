@@ -1,6 +1,9 @@
+import type { Msg } from "./i18n";
 import type { AppError } from "./errors";
 
 export type ToolCategory = "pdf" | "image" | "convert" | "utility";
+/** The heading a tool is listed under, see lib/categories.ts. */
+export type ToolGroup = "edit" | "pages" | "convert" | "protect" | "images" | "files";
 export type ExecutionMode = "client" | "server";
 export type Capability = "libreoffice" | "ghostscript" | "word";
 
@@ -8,10 +11,11 @@ export interface ToolDefinition {
   /** URL segment, matches the folder name under app/tools/. */
   slug: string;
   /** Shown on the card and as the page H1. */
-  title: string;
+  title: Msg;
   /** One sentence, shown on the card. */
-  description: string;
+  description: Msg;
   category: ToolCategory;
+  group: ToolGroup;
   mode: ExecutionMode;
   /**
    * Required only when mode === "server". A list means any one of them is enough, for a tool
@@ -26,8 +30,8 @@ export interface ToolDefinition {
   multiple: boolean;
   /** Hard cap on file count. 1 when multiple is false. */
   maxFiles: number;
-  /** Hard cap per file, in megabytes. */
-  maxFileSizeMB: number;
+  /** Files above this many megabytes still run, with a warning that they may be slow. */
+  largeFileMB: number;
 }
 
 export type RunStatus = "idle" | "running" | "success" | "error";

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { getToolBySlug } from "@/lib/tools";
 import { imagesToPdf, type Orientation, type PageSizeMode } from "@/lib/pdf/from-images";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { ProgressBar } from "@/components/ProgressBar";
@@ -14,10 +14,12 @@ import { Button } from "@/components/ui/Button";
 import { useToolRun } from "@/hooks/useToolRun";
 import { useStoredState, oneOf } from "@/hooks/useStoredState";
 import { useThumbnailUrls } from "@/hooks/useThumbnailUrls";
+import { useT } from "@/hooks/useT";
 
 const tool = getToolBySlug("image-to-pdf")!;
 
 export default function ImageToPdfPage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const thumbnailUrls = useThumbnailUrls(items);
   const [pageSize, setPageSize] = useStoredState<PageSizeMode>("image-to-pdf.size", "fit", oneOf(["fit", "a4", "letter"]));
@@ -57,11 +59,13 @@ export default function ImageToPdfPage() {
   if (run.status === "success") {
     return (
       <ToolShell tool={tool}>
-        <ToolStep title="Result">
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={run.elapsedMs}
             inputSizeBytes={inputSizeBytes}
+            onEdit={run.reset}
+            editLabel={t("Back to editing")}
             onReset={handleReset}
           />
         </ToolStep>
@@ -71,17 +75,16 @@ export default function ImageToPdfPage() {
 
   return (
     <ToolShell tool={tool} error={run.status === "error" ? run.error : null}>
-      <ToolStep title="Step 1: Images">
+      <ToolStep title={t("Images")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
             multiple={tool.multiple}
             maxFiles={tool.maxFiles}
-            maxFileSizeMB={tool.maxFileSizeMB}
             currentCount={items.length}
             onAccepted={handleAccepted}
             disabled={run.status === "running"}
-            unsupportedTypeHint="WebP and HEIC aren't supported here; convert them to JPEG or PNG first with the Convert image format tool."
+            unsupportedTypeHint={t("WebP and HEIC aren't supported here; convert them to JPEG or PNG first with the Convert image format tool.")}
           />
           <FileList
             items={items.map((item) => ({ ...item, thumbnailUrl: thumbnailUrls[item.id] }))}
@@ -98,14 +101,14 @@ export default function ImageToPdfPage() {
       </ToolStep>
 
       {items.length > 0 && (
-        <ToolStep title="Step 2: Options">
+        <ToolStep title={t("Options")}>
           <div className="flex flex-col gap-4">
             <Select
-              label="Page size"
+              label={t("Page size")}
               options={[
-                { value: "fit", label: "Fit to image" },
+                { value: "fit", label: t("Fit to image") },
                 { value: "a4", label: "A4" },
-                { value: "letter", label: "Letter" },
+                { value: "letter", label: t("Letter") },
               ]}
               value={pageSize}
               onChange={(e) => setPageSize(e.target.value as PageSizeMode)}
@@ -114,17 +117,17 @@ export default function ImageToPdfPage() {
             {pageSize !== "fit" && (
               <>
                 <Select
-                  label="Orientation"
+                  label={t("Orientation")}
                   options={[
-                    { value: "portrait", label: "Portrait" },
-                    { value: "landscape", label: "Landscape" },
-                    { value: "auto", label: "Auto" },
+                    { value: "portrait", label: t("Portrait") },
+                    { value: "landscape", label: t("Landscape") },
+                    { value: "auto", label: t("Auto") },
                   ]}
                   value={orientation}
                   onChange={(e) => setOrientation(e.target.value as Orientation)}
                 />
                 <Input
-                  label="Margin (mm)"
+                  label={t("Margin (mm)")}
                   type="number"
                   min={0}
                   max={50}
@@ -139,17 +142,17 @@ export default function ImageToPdfPage() {
         </ToolStep>
       )}
 
-      {run.status === "running" ? (
-        <ToolStep title="Building PDF">
-          <ProgressBar progress={run.progress} label="Adding images..." />
-        </ToolStep>
-      ) : (
-        items.length > 0 && (
-          <Button type="button" onClick={handleRun} className="self-start">
-            Create PDF from {items.length} image{items.length === 1 ? "" : "s"}
-          </Button>
-        )
-      )}
+      <ToolAction>
+        {run.status === "running" ? (
+          <ProgressBar progress={run.progress} label={t("Adding images...")} onCancel={run.cancel} />
+        ) : (
+          items.length > 0 && (
+            <Button type="button" onClick={handleRun} className="self-start">
+              {t("Create PDF from {itemsCount} image{s}", { itemsCount: items.length, s: items.length === 1 ? "" : "s" })}
+            </Button>
+          )
+        )}
+      </ToolAction>
     </ToolShell>
   );
 }

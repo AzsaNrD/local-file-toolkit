@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import type { AppError, ErrorCode } from "@/lib/errors";
+import type { Message } from "@/lib/i18n";
 
 /** Shared between the two server-conversion routes (office-to-pdf, compress-pdf). */
 
@@ -19,8 +20,14 @@ export function safeDownloadBasename(originalName: string): string {
   );
 }
 
-export function errorResponse(status: number, code: ErrorCode, message: string): NextResponse {
+/** Always English. The page looks the sentence up and shows it in the chosen language. */
+export function errorResponse(status: number, code: ErrorCode, message: Message): NextResponse {
   return NextResponse.json({ code, message } satisfies AppError, { status });
+}
+
+/** More time for a larger file. The person can press Cancel at any point. */
+export function timeoutFor(usualMs: number, sizeBytes: number, usualMB: number): number {
+  return Math.round(usualMs * Math.max(1, sizeBytes / (usualMB * 1024 * 1024)));
 }
 
 /**
@@ -35,82 +42,53 @@ export function toFileUri(absolutePath: string): string {
   return normalized.startsWith("/") ? `file://${normalized}` : `file:///${normalized}`;
 }
 
-/**
- * PRD 12.5's caution generalised: a converter binary can exit 0 without
- * writing real output, so callers must check for the output file
- * themselves; this only distinguishes "the process finished" from "it had
- * to be killed for taking too long".
- */
-export function runProcessWithTimeout(
-  binary: string,
-  args: string[],
-  timeoutMs: number,
-): Promise<"ok" | "timeout"> {
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (result: "ok" | "timeout") => {
-      if (settled) return;
-      settled = true;
-      resolve(result);
-    };
-
-    // PRD 12.6: argument array, never a shell string.
-    const child = spawn(binary, args);
-    const timer = setTimeout(() => {
-      child.kill();
-      finish("timeout");
-    }, timeoutMs);
-
-    child.on("close", () => {
-      clearTimeout(timer);
-      finish("ok");
-    });
-    child.on("error", () => {
-      clearTimeout(timer);
-      finish("ok");
-    });
-  });
+export interface ProcessOutcome {
+  /** "timeout" also covers a request the person cancelled: nobody is left to read the answer. */
+  status: "ok" | "timeout";
+  output: string;
 }
 
+const MAX_CAPTURE_BYTES = 64 * 1024;
+
 /**
- * Like runProcessWithTimeout, but also returns what the process printed.
- * Ghostscript exits 0 and still writes an empty PDF when a password is wrong,
- * so its messages are the only reliable signal. Output is capped so a noisy
- * process cannot grow memory.
+ * Runs a converter to the end, or stops it when it takes too long or the request is cancelled.
+ * PRD 12.5's caution generalised: a converter can exit 0 without writing real output, so callers
+ * check for the output file themselves. What it printed is returned because Ghostscript also exits
+ * 0 on a wrong password, and only its messages tell; the text is capped so it cannot grow memory.
  */
-export function runProcessCapturing(
+export function runProcess(
   binary: string,
   args: string[],
   timeoutMs: number,
-): Promise<{ status: "ok" | "timeout"; output: string }> {
-  const MAX_CAPTURE_BYTES = 64 * 1024;
+  signal: AbortSignal,
+): Promise<ProcessOutcome> {
   return new Promise((resolve) => {
-    let settled = false;
+    if (signal.aborted) {
+      resolve({ status: "timeout", output: "" });
+      return;
+    }
     let output = "";
-    const finish = (status: "ok" | "timeout") => {
-      if (settled) return;
-      settled = true;
-      resolve({ status, output });
-    };
+    // PRD 12.6: argument array, never a shell string.
+    const child = spawn(binary, args, { windowsHide: true });
     const capture = (chunk: Buffer) => {
       if (output.length < MAX_CAPTURE_BYTES) output += chunk.toString("utf8");
     };
-
-    const child = spawn(binary, args);
     child.stdout.on("data", capture);
     child.stderr.on("data", capture);
-    const timer = setTimeout(() => {
+
+    // Only the first call counts; the process may still report its own exit after being stopped.
+    const finish = (status: "ok" | "timeout") => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop);
+      resolve({ status, output });
+    };
+    const stop = () => {
       child.kill();
       finish("timeout");
-    }, timeoutMs);
-
-    child.on("close", () => {
-      clearTimeout(timer);
-      finish("ok");
-    });
-    child.on("error", () => {
-      clearTimeout(timer);
-      finish("ok");
-    });
+    };
+    const timer = setTimeout(stop, timeoutMs);
+    signal.addEventListener("abort", stop);
+    child.on("close", () => finish("ok"));
+    child.on("error", () => finish("ok"));
   });
 }

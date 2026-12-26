@@ -29,6 +29,7 @@ export async function compressImage(
   file: File,
   options: CompressOptions,
   onProgress?: (progress: number) => void,
+  signal?: AbortSignal,
 ): Promise<CompressResult> {
   try {
     const compressorOptions: Options = {
@@ -39,7 +40,11 @@ export async function compressImage(
       // computer" / offline guarantees (NF3, NF5, NF6). See
       // scripts/copy-pdf-worker.mjs for the local copy this points at.
       libURL: "/browser-image-compression.js",
-      onProgress,
+      signal,
+      // The library calls this from a worker message, where a cancelled run must not throw.
+      onProgress: (progress) => {
+        if (!signal?.aborted) onProgress?.(progress);
+      },
       maxWidthOrHeight: options.maxWidthOrHeight,
     };
 

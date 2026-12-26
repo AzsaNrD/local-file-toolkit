@@ -1,3 +1,4 @@
+import type { Message } from "@/lib/i18n";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -13,17 +14,19 @@ import {
 } from "@/lib/office-pdf";
 import {
   errorResponse,
-  runProcessWithTimeout,
+  runProcess,
   safeDownloadBasename,
   sanitizeExtension,
   toFileUri,
+  timeoutFor,
 } from "@/lib/server-convert";
 import type { OfficeOutcome } from "@/lib/word";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
-const MAX_FILE_SIZE_MB = 50;
+// Waiting times below are for files up to this size; larger ones get more time in proportion.
+const USUAL_FILE_MB = 50;
 const TIMEOUT_MS = 120_000;
 // Shorter than the route limit so a stuck Office app still leaves time to answer.
 const OFFICE_TIMEOUT_MS = 90_000;
@@ -41,10 +44,10 @@ const ALLOWED_EXTENSIONS = [
   ".odp",
 ];
 
-const APP_NAMES: Record<OfficeApp, string> = {
-  word: "Microsoft Word",
-  excel: "Microsoft Excel",
-  powerpoint: "Microsoft PowerPoint",
+const APP_OPEN: Record<OfficeApp, Message> = {
+  word: "Microsoft Word is open on this computer. Close it, then try again.",
+  excel: "Microsoft Excel is open on this computer. Close it, then try again.",
+  powerpoint: "Microsoft PowerPoint is open on this computer. Close it, then try again.",
 };
 
 // New-format Office files are zip archives. A password turns one into an older container with
@@ -54,10 +57,7 @@ const ZIP_FORMATS = [".docx", ".xlsx", ".pptx"];
 
 const fileMetaSchema = z.object({
   name: z.string().min(1),
-  size: z
-    .number()
-    .positive()
-    .max(MAX_FILE_SIZE_MB * 1024 * 1024),
+  size: z.number().positive(),
 });
 
 export async function POST(request: Request) {
@@ -73,14 +73,7 @@ export async function POST(request: Request) {
 
     const parsedMeta = fileMetaSchema.safeParse({ name: file.name, size: file.size });
     if (!parsedMeta.success) {
-      const tooLarge = file.size > MAX_FILE_SIZE_MB * 1024 * 1024;
-      return tooLarge
-        ? errorResponse(
-            413,
-            "FILE_TOO_LARGE",
-            `This file is larger than the ${MAX_FILE_SIZE_MB} MB limit for this tool.`,
-          )
-        : errorResponse(400, "UNSUPPORTED_TYPE", "This file could not be read.");
+      return errorResponse(400, "UNSUPPORTED_TYPE", "This file could not be read.");
     }
 
     const extension = sanitizeExtension(file.name);
@@ -125,7 +118,8 @@ export async function POST(request: Request) {
         tmpDir,
         inputPath,
         officeOutput,
-        OFFICE_TIMEOUT_MS,
+        timeoutFor(OFFICE_TIMEOUT_MS, file.size, USUAL_FILE_MB),
+        request.signal,
       );
       if (officeOutcome === "timeout") {
         return errorResponse(504, "TIMEOUT", "This took too long and was stopped.");
@@ -140,7 +134,7 @@ export async function POST(request: Request) {
           return errorResponse(
             409,
             "INVALID_INPUT",
-            `${APP_NAMES[officeApp]} is open on this computer. Close it, then try again.`,
+            APP_OPEN[officeApp],
           );
         }
         if (officeOutcome === "could-not-open") {
@@ -158,7 +152,7 @@ export async function POST(request: Request) {
       }
 
       const profileDir = path.join(tmpDir, "profile");
-      const outcome = await runProcessWithTimeout(
+      const outcome = await runProcess(
         libreoffice.path,
         [
           "--headless",
@@ -171,10 +165,11 @@ export async function POST(request: Request) {
           tmpDir,
           inputPath,
         ],
-        TIMEOUT_MS,
+        timeoutFor(TIMEOUT_MS, file.size, USUAL_FILE_MB),
+        request.signal,
       );
 
-      if (outcome === "timeout") {
+      if (outcome.status === "timeout") {
         return errorResponse(504, "TIMEOUT", "This took too long and was stopped.");
       }
 

@@ -3,33 +3,45 @@
 import { useEffect, useRef, useState } from "react";
 import { getToolBySlug } from "@/lib/tools";
 import { splitPdf, type SplitMode } from "@/lib/pdf/split";
-import { parsePageRange, parsePageRangeGroups } from "@/lib/parse-page-range";
-import { errors, type AppError } from "@/lib/errors";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { formatPageRange, parsePageRange, parsePageRangeGroups } from "@/lib/parse-page-range";
+import { fromLoadError, type AppError } from "@/lib/errors";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { PageThumbnailGrid } from "@/components/PageThumbnailGrid";
+import { PagePickFields, PagePickGrid } from "@/components/PagePick";
+import { UndoButtons } from "@/components/UndoButtons";
 import { ProgressBar } from "@/components/ProgressBar";
 import { ResultPanel } from "@/components/ResultPanel";
 import { Lightbox } from "@/components/Lightbox";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
+import { usePagePick } from "@/hooks/usePagePick";
 import { useToolRun } from "@/hooks/useToolRun";
+import { useUnsavedWork } from "@/hooks/useUnsavedWork";
+import { PreviewPane } from "@/components/PagePreview";
+import { useT } from "@/hooks/useT";
+import { msg, type Msg } from "@/lib/i18n";
 
 const tool = getToolBySlug("split-pdf")!;
 
-const MODES: { value: SplitMode; label: string }[] = [
-  { value: "range", label: "By range" },
-  { value: "single-pages", label: "Into single pages" },
-  { value: "every-n", label: "Every N pages" },
+/** "pick" makes one PDF of the pages chosen on the thumbnails, which is a range by another way in. */
+type Mode = SplitMode | "pick";
+
+const MODES: { value: Mode; label: Msg }[] = [
+  { value: "range", label: msg("By range") },
+  { value: "pick", label: msg("By clicking pages") },
+  { value: "single-pages", label: msg("Into single pages") },
+  { value: "every-n", label: msg("Every N pages") },
 ];
 
 export default function SplitPdfPage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const [thumbnails, setThumbnails] = useState<string[]>([]);
   const [pageCount, setPageCount] = useState<number | null>(null);
   const [loadError, setLoadError] = useState<AppError | null>(null);
-  const [mode, setMode] = useState<SplitMode>("range");
+  const [mode, setMode] = useState<Mode>("range");
   const [rangeInput, setRangeInput] = useState("");
   const [separateRangeFiles, setSeparateRangeFiles] = useState(false);
   const [everyN, setEveryN] = useState(1);
@@ -37,6 +49,9 @@ export default function SplitPdfPage() {
   const [zoomSrc, setZoomSrc] = useState<string | null>(null);
   const latestZoomPageRef = useRef<number | null>(null);
   const run = useToolRun();
+  const picking = mode === "pick";
+  const pick = usePagePick(pageCount, "keep", picking && run.status !== "running" && run.status !== "success");
+  useUnsavedWork(picking ? pick.work : null, run.status === "success");
 
   const file = items[0]?.file ?? null;
 
@@ -46,6 +61,7 @@ export default function SplitPdfPage() {
     setThumbnails([]);
     setPageCount(null);
     setLoadError(null);
+    pick.clear();
     setZoomPage(null);
     setZoomSrc(null);
   }
@@ -86,9 +102,7 @@ export default function SplitPdfPage() {
       if (cancelled) return;
       // A stuck spinner with no way forward is worse than a wrong error
       // code: PasswordException is pdf.js's own name for "needs a password".
-      setLoadError(
-        thrown && thrown.name === "PasswordException" ? errors.encryptedPdf() : errors.corruptFile(),
-      );
+      setLoadError(fromLoadError(thrown));
     });
     return () => {
       cancelled = true;
@@ -113,6 +127,7 @@ export default function SplitPdfPage() {
     !isLoadingThumbnails &&
     (mode === "single-pages" ||
       (mode === "range" && rangeResult?.ok) ||
+      (picking && !pick.error && pick.kept.length > 0) ||
       (mode === "every-n" && everyN >= 1));
 
   async function handleSplit() {
@@ -131,6 +146,8 @@ export default function SplitPdfPage() {
             rangeLabel: rangeInput.replace(/\s+/g, ""),
           };
         }
+      } else if (mode === "pick") {
+        options = { mode: "range", range: pick.kept, rangeLabel: formatPageRange(pick.kept) };
       } else if (mode === "every-n") {
         options = { mode, everyN };
       } else {
@@ -151,15 +168,41 @@ export default function SplitPdfPage() {
     run.reset();
   }
 
+  const preview =
+    file && !loadError ? (
+      <PreviewPane
+        toolbar={picking && <UndoButtons history={pick.history} disabled={run.status !== "idle" && run.status !== "error"} />}
+        note={picking ? undefined : t("Click a page to enlarge it.")}
+      >
+        {isLoadingThumbnails ? (
+          <ProgressBar progress={null} label={t("Rendering page previews...")} />
+        ) : picking ? (
+          <PagePickGrid
+            pick={pick}
+            thumbnails={thumbnails}
+            onZoom={handleThumbnailZoom}
+            disabled={run.status === "running" || run.status === "success"}
+          />
+        ) : (
+          <PageThumbnailGrid
+            items={thumbnails.map((dataUrl, i) => ({ key: i + 1, dataUrl }))}
+            onThumbnailClick={handleThumbnailZoom}
+          />
+        )}
+      </PreviewPane>
+    ) : undefined;
+
   if (run.status === "success") {
     return (
-      <ToolShell tool={tool}>
-        <ToolStep title="Result">
+      <ToolShell tool={tool} preview={preview}>
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={run.elapsedMs}
             inputSizeBytes={file?.size}
             zipFilename={`${file?.name.replace(/\.pdf$/i, "") ?? "split"}.zip`}
+            onEdit={run.reset}
+            editLabel={t("Back to editing")}
             onReset={handleReset}
           />
         </ToolStep>
@@ -168,20 +211,20 @@ export default function SplitPdfPage() {
   }
 
   return (
-    <ToolShell tool={tool} error={loadError ?? (run.status === "error" ? run.error : null)}>
-      <ToolStep title="Step 1: File">
+    <ToolShell tool={tool} preview={preview} error={loadError ?? (run.status === "error" ? run.error : null)}>
+      <ToolStep title={t("File")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
             multiple={false}
             maxFiles={1}
-            maxFileSizeMB={tool.maxFileSizeMB}
             currentCount={items.length}
             onAccepted={(files) => {
               run.reset();
               setThumbnails([]);
               setPageCount(null);
               setLoadError(null);
+              pick.clear();
               setItems(files.slice(0, 1).map((f) => ({ id: crypto.randomUUID(), file: f })));
             }}
             disabled={run.status === "running"}
@@ -192,21 +235,14 @@ export default function SplitPdfPage() {
             onClearAll={clearFile}
             disabled={run.status === "running"}
           />
-          {isLoadingThumbnails && <ProgressBar progress={null} label="Rendering page previews..." />}
-          {thumbnails.length > 0 && (
-            <PageThumbnailGrid
-              items={thumbnails.map((dataUrl, i) => ({ key: i + 1, dataUrl }))}
-              onThumbnailClick={handleThumbnailZoom}
-            />
-          )}
         </div>
       </ToolStep>
 
       {file && pageCount && !isLoadingThumbnails && (
-        <ToolStep title="Step 2: Options">
+        <ToolStep title={t("Options")}>
           <div className="flex flex-col gap-4">
             <fieldset className="flex flex-col gap-2">
-              <legend className="mb-1 text-sm font-medium text-foreground">Split mode</legend>
+              <legend className="mb-1 text-sm font-medium text-foreground">{t("Split mode")}</legend>
               {MODES.map((m) => (
                 <label key={m.value} className="flex items-center gap-2 text-sm text-foreground">
                   <input
@@ -216,7 +252,7 @@ export default function SplitPdfPage() {
                     onChange={() => setMode(m.value)}
                     className="h-4 w-4 accent-accent"
                   />
-                  {m.label}
+                  {t(m.label)}
                 </label>
               ))}
             </fieldset>
@@ -224,11 +260,11 @@ export default function SplitPdfPage() {
             {mode === "range" && (
               <>
                 <Input
-                  label="Page range"
+                  label={t("Page range")}
                   placeholder="1-3,7,9-11"
                   value={rangeInput}
                   onChange={(e) => setRangeInput(e.target.value)}
-                  hint={`This document has ${pageCount} pages.`}
+                  hint={t("This document has {pageCount} pages.", { pageCount })}
                   error={rangeInput.length > 0 && rangeResult && !rangeResult.ok ? rangeResult.error.message : undefined}
                 />
                 <label className="flex items-center gap-2 text-sm text-foreground">
@@ -238,46 +274,49 @@ export default function SplitPdfPage() {
                     onChange={(e) => setSeparateRangeFiles(e.target.checked)}
                     className="h-4 w-4 accent-accent"
                   />
-                  Split each comma-separated part into its own file, instead of merging them
-                  into one
+                  {t("Split each comma-separated part into its own file, instead of merging them into one")}
                 </label>
               </>
             )}
 
+            {picking && <PagePickFields pick={pick} pageCount={pageCount} disabled={run.status === "running"} />}
+
             {mode === "every-n" && (
               <Input
-                label="Pages per file"
+                label={t("Pages per file")}
                 type="number"
                 min={1}
                 max={pageCount}
                 value={everyN}
                 onChange={(e) => setEveryN(Math.max(1, Number(e.target.value) || 1))}
-                hint={everyNFileCount ? `Produces ${everyNFileCount} file${everyNFileCount === 1 ? "" : "s"}.` : undefined}
+                hint={everyNFileCount ? t("Produces {count} file{s}.", { count: everyNFileCount, s: everyNFileCount === 1 ? "" : "s" }) : undefined}
               />
             )}
           </div>
         </ToolStep>
       )}
 
-      {run.status === "running" ? (
-        <ToolStep title="Splitting">
-          <ProgressBar progress={run.progress} label="Splitting PDF..." />
-        </ToolStep>
-      ) : (
-        file && (
-          <Button type="button" disabled={!canRun} hint={!file ? "Add a PDF first." : isLoadingThumbnails ? "Loading page previews..." : "Fill in the split settings first."} onClick={handleSplit} className="self-start">
-            {mode === "range" && rangeGroupsResult?.ok
-              ? `Split into ${rangeGroupsResult.groups.length} files`
-              : mode === "every-n" && everyNFileCount
-                ? `Split into ${everyNFileCount} files`
-                : "Split PDF"}
-          </Button>
-        )
-      )}
+      <ToolAction>
+        {run.status === "running" ? (
+          <ProgressBar progress={run.progress} label={t("Splitting PDF...")} onCancel={run.cancel} />
+        ) : (
+          file && (
+            <Button type="button" disabled={!canRun} hint={!file ? t("Add a PDF first.") : isLoadingThumbnails ? t("Loading page previews...") : picking ? (pick.error ? t("Correct the page numbers first.") : pick.pages.size > 0 ? t("At least one page has to stay.") : t("Click the pages first.")) : t("Fill in the split settings first.")} onClick={handleSplit} className="self-start">
+              {mode === "range" && rangeGroupsResult?.ok
+                ? t("Split into {count} files", { count: rangeGroupsResult.groups.length })
+                : mode === "every-n" && everyNFileCount
+                  ? t("Split into {count} files", { count: everyNFileCount })
+                  : picking && canRun
+                    ? t("Make a PDF of {keptCount} page{s}", { keptCount: pick.kept.length, s: pick.kept.length === 1 ? "" : "s" })
+                    : t("Split PDF")}
+            </Button>
+          )
+        )}
+      </ToolAction>
       {zoomSrc && (
         <Lightbox
           src={zoomSrc}
-          alt={`Page ${zoomPage}`}
+          alt={t("Page {page}", { page: zoomPage })}
           onClose={() => {
             setZoomPage(null);
             setZoomSrc(null);

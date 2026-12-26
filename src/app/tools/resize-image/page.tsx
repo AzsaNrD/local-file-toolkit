@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { getToolBySlug } from "@/lib/tools";
 import { resizeImage, type ResizeMode } from "@/lib/image/resize";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { ProgressBar } from "@/components/ProgressBar";
@@ -15,6 +15,7 @@ import { useToolRun } from "@/hooks/useToolRun";
 import { useStoredState, oneOf } from "@/hooks/useStoredState";
 import { useThumbnailUrls } from "@/hooks/useThumbnailUrls";
 import type { OutputFile } from "@/lib/types";
+import { useT } from "@/hooks/useT";
 
 const tool = getToolBySlug("resize-image")!;
 
@@ -24,6 +25,7 @@ interface Dimensions {
 }
 
 export default function ResizeImagePage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const thumbnailUrls = useThumbnailUrls(items);
   const [dimensions, setDimensions] = useState<Record<string, Dimensions>>({});
@@ -119,12 +121,13 @@ export default function ResizeImagePage() {
   if (run.status === "success") {
     return (
       <ToolShell tool={tool}>
-        <ToolStep title="Result">
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={run.elapsedMs}
             inputSizeBytes={inputSizeBytes}
             zipFilename="resized-images.zip"
+            onEdit={run.reset}
             onReset={handleReset}
           />
         </ToolStep>
@@ -134,13 +137,12 @@ export default function ResizeImagePage() {
 
   return (
     <ToolShell tool={tool} error={run.status === "error" ? run.error : null}>
-      <ToolStep title="Step 1: Files">
+      <ToolStep title={t("Files")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
             multiple={tool.multiple}
             maxFiles={tool.maxFiles}
-            maxFileSizeMB={tool.maxFileSizeMB}
             currentCount={items.length}
             onAccepted={handleAccepted}
             disabled={run.status === "running"}
@@ -158,15 +160,15 @@ export default function ResizeImagePage() {
       </ToolStep>
 
       {items.length > 0 && (
-        <ToolStep title="Step 2: Options">
+        <ToolStep title={t("Options")}>
           <div className="flex flex-col gap-4">
             <fieldset className="flex flex-col gap-2">
-              <legend className="mb-1 text-sm font-medium text-foreground">Resize mode</legend>
+              <legend className="mb-1 text-sm font-medium text-foreground">{t("Resize mode")}</legend>
               {(
                 [
-                  ["dimensions", "By dimensions"],
-                  ["percentage", "By percentage"],
-                  ["fit", "Fit inside a box"],
+                  ["dimensions", t("By dimensions")],
+                  ["percentage", t("By percentage")],
+                  ["fit", t("Fit inside a box")],
                 ] as const
               ).map(([value, label]) => (
                 <label key={value} className="flex items-center gap-2 text-sm text-foreground">
@@ -186,14 +188,14 @@ export default function ResizeImagePage() {
               <div className="flex flex-col gap-3">
                 <div className="flex gap-3">
                   <Input
-                    label="Width"
+                    label={t("Width")}
                     type="number"
                     min={1}
                     value={width}
                     onChange={(e) => setWidth(Math.max(1, Number(e.target.value) || 1))}
                   />
                   <Input
-                    label="Height"
+                    label={t("Height")}
                     type="number"
                     min={1}
                     value={lockAspectRatio ? (previewHeight ?? "") : height}
@@ -209,14 +211,14 @@ export default function ResizeImagePage() {
                     onChange={(e) => setLockAspectRatio(e.target.checked)}
                     className="h-4 w-4 accent-accent"
                   />
-                  Lock aspect ratio
+                  {t("Lock aspect ratio")}
                 </label>
               </div>
             )}
 
             {mode === "percentage" && (
               <Slider
-                label="Scale"
+                label={t("Scale")}
                 min={10}
                 max={200}
                 step={1}
@@ -229,14 +231,14 @@ export default function ResizeImagePage() {
             {mode === "fit" && (
               <div className="flex gap-3">
                 <Input
-                  label="Max width"
+                  label={t("Max width")}
                   type="number"
                   min={1}
                   value={maxWidth}
                   onChange={(e) => setMaxWidth(Math.max(1, Number(e.target.value) || 1))}
                 />
                 <Input
-                  label="Max height"
+                  label={t("Max height")}
                   type="number"
                   min={1}
                   value={maxHeight}
@@ -248,17 +250,17 @@ export default function ResizeImagePage() {
         </ToolStep>
       )}
 
-      {run.status === "running" ? (
-        <ToolStep title="Resizing">
-          <ProgressBar progress={run.progress} label="Resizing images..." />
-        </ToolStep>
-      ) : (
-        items.length > 0 && (
-          <Button type="button" onClick={handleRun} className="self-start">
-            Resize {items.length} image{items.length === 1 ? "" : "s"}
-          </Button>
-        )
-      )}
+      <ToolAction>
+        {run.status === "running" ? (
+          <ProgressBar progress={run.progress} label={t("Resizing images...")} onCancel={run.cancel} />
+        ) : (
+          items.length > 0 && (
+            <Button type="button" onClick={handleRun} className="self-start">
+              {t("Resize {itemsCount} image{s}", { itemsCount: items.length, s: items.length === 1 ? "" : "s" })}
+            </Button>
+          )
+        )}
+      </ToolAction>
     </ToolShell>
   );
 }

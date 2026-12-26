@@ -1,4 +1,5 @@
 import { PDFDocument } from "pdf-lib";
+import { copyPagesLinked } from "./copy-pages";
 import { basenameOf, loadPdf, savePdfAsOutputFile } from "./load";
 import { errors, type AppError } from "@/lib/errors";
 import type { OutputFile } from "@/lib/types";
@@ -38,22 +39,15 @@ export async function replacePages(
   const insertAt = unique[0];
   const out = await PDFDocument.create();
 
-  const keepBefore: number[] = [];
-  const keepAfter: number[] = [];
-  for (let page = 1; page <= pageCount; page++) {
-    if (removed.has(page)) continue;
-    (page < insertAt ? keepBefore : keepAfter).push(page - 1);
-  }
+  const kept: number[] = [];
+  for (let page = 1; page <= pageCount; page++) if (!removed.has(page)) kept.push(page - 1);
 
-  const copyInto = async (doc: PDFDocument, indices: number[]) => {
-    if (indices.length === 0) return;
-    for (const page of await out.copyPages(doc, indices)) out.addPage(page);
-  };
+  // Kept pages are copied in one call, so links between them still work in the new file.
+  const keptPages = await copyPagesLinked(out, source.doc, kept);
+  const insertPages = await copyPagesLinked(out, insert.doc, insert.doc.getPageIndices());
+  const before = kept.filter((index) => index < insertAt - 1).length;
+  for (const page of [...keptPages.slice(0, before), ...insertPages, ...keptPages.slice(before)]) out.addPage(page);
 
-  await copyInto(source.doc, keepBefore);
-  await copyInto(insert.doc, insert.doc.getPageIndices());
-  await copyInto(source.doc, keepAfter);
-
-  const output = await savePdfAsOutputFile(out, `${basenameOf(file.name)}-replaced.pdf`);
+  const output = await savePdfAsOutputFile(out, `${basenameOf(file.name)}-replaced.pdf`, { pagesRemoved: true });
   return { ok: true, output };
 }

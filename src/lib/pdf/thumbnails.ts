@@ -47,7 +47,7 @@ export async function renderThumbnail(
 export async function renderAllThumbnails(
   pdf: PDFDocumentProxy,
   onProgress?: (done: number, total: number) => void,
-  maxWidth = 160,
+  maxWidth = 240,
 ): Promise<string[]> {
   const thumbnails: string[] = [];
   for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {

@@ -28,6 +28,6 @@ export async function removePages(file: File, pagesToRemove: number[]): Promise<
     doc.removePage(pageNumber - 1);
   }
 
-  const output = await savePdfAsOutputFile(doc, `${basenameOf(file.name)}-edited.pdf`);
+  const output = await savePdfAsOutputFile(doc, `${basenameOf(file.name)}-edited.pdf`, { pagesRemoved: true });
   return { ok: true, output };
 }

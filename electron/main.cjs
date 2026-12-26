@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const net = require("node:net");
 const path = require("node:path");
@@ -11,6 +11,9 @@ const HOST = "127.0.0.1";
 
 let serverProcess = null;
 let mainWindow = null;
+/** Follows the EN / ID switch in the app, which saves its choice in this cookie. */
+const LANGUAGE_COOKIE = "lft-language";
+let language = null;
 
 function serverEntry() {
   return app.isPackaged
@@ -96,6 +99,13 @@ function createWindow(port) {
     icon: path.join(__dirname, "..", "public", "icons", "icon-512.png"),
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
+  const { cookies } = mainWindow.webContents.session;
+  void cookies.get({ url: origin, name: LANGUAGE_COOKIE }).then(([saved]) => {
+    if (saved) language = saved.value;
+  });
+  cookies.on("changed", (_event, cookie, _cause, removed) => {
+    if (cookie.name === LANGUAGE_COOKIE && !removed) language = cookie.value;
+  });
   mainWindow.loadURL(origin);
 
   // Links to other sites open in the normal browser, never inside the app window.
@@ -108,6 +118,21 @@ function createWindow(port) {
       event.preventDefault();
       shell.openExternal(url);
     }
+  });
+  // Chromium asks "Leave page?" itself in a browser; Electron silently keeps the window open instead.
+  mainWindow.webContents.on("will-prevent-unload", (event) => {
+    const indonesian = (language ?? app.getLocale()).startsWith("id");
+    const choice = dialog.showMessageBoxSync(mainWindow, {
+      type: "question",
+      title: "Local File Toolkit",
+      message: indonesian ? "Tinggalkan halaman ini?" : "Leave this page?",
+      detail: indonesian ? "Perubahan yang kamu buat di sini akan hilang." : "The changes you made here will be lost.",
+      buttons: indonesian ? ["Tetap di sini", "Tinggalkan"] : ["Stay", "Leave"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    if (choice === 1) event.preventDefault();
   });
   mainWindow.on("closed", () => {
     mainWindow = null;
@@ -133,7 +158,6 @@ if (!app.requestSingleInstanceLock()) {
       createWindow(port);
     } catch (error) {
       stopServer();
-      const { dialog } = require("electron");
       dialog.showErrorBox("Local File Toolkit", String(error && error.message ? error.message : error));
       app.quit();
     }

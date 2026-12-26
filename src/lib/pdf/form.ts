@@ -1,6 +1,7 @@
-import { PDFCheckBox, PDFDropdown, PDFOptionList, PDFRadioGroup, PDFTextField } from "pdf-lib";
+import { PDFCheckBox, PDFDropdown, PDFOptionList, PDFRadioGroup, PDFTextField, StandardFonts } from "pdf-lib";
 import { loadPdf, basenameOf, savePdfAsOutputFile } from "./load";
-import type { AppError } from "@/lib/errors";
+import { errors, type AppError } from "@/lib/errors";
+import { translate } from "@/lib/i18n";
 import type { OutputFile } from "@/lib/types";
 
 export type FormFieldKind = "text" | "checkbox" | "radio" | "dropdown" | "optionList";
@@ -79,11 +80,25 @@ export async function fillPdfForm(
   if (!loaded.ok) return { ok: false, error: loaded.error };
   const { doc } = loaded;
   const form = doc.getForm();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
 
   for (const field of form.getFields()) {
     const name = field.getName();
     if (!(name in values)) continue;
     const value = values[name];
+
+    if (field instanceof PDFTextField && typeof value === "string") {
+      try {
+        font.encodeText(value.replace(/\s/g, " "));
+      } catch {
+        return {
+          ok: false,
+          error: errors.invalidInput(
+            translate('"{name}" has a letter or symbol this tool cannot write. Use Latin letters, numbers, and common symbols there.', { name }),
+          ),
+        };
+      }
+    }
 
     try {
       if (field instanceof PDFTextField) {
@@ -104,6 +119,8 @@ export async function fillPdfForm(
   }
 
   if (options.flatten) form.flatten();
+  // Drawn now rather than during save, so the scrub before it sees the finished fields.
+  else form.updateFieldAppearances(font);
 
   const output = await savePdfAsOutputFile(doc, `${basenameOf(file.name)}-filled.pdf`);
   return { ok: true, output };

@@ -1,6 +1,7 @@
-import { degrees, rgb, StandardFonts, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
+import { StandardFonts, degrees } from "pdf-lib";
 import { basenameOf, loadPdf, savePdfAsOutputFile } from "./load";
-import { hexToRgbUnit, resolveAnchor, type PageAnchorPosition } from "./layout";
+import { displayFrame, placeAtAnchor, type PageAnchorPosition } from "./layout";
+import { makeTextStamp } from "./text-stamp";
 import { errors, type AppError } from "@/lib/errors";
 import type { OutputFile } from "@/lib/types";
 
@@ -33,40 +34,6 @@ export type WatermarkOptions = TextWatermarkOptions | ImageWatermarkOptions;
 
 export type WatermarkResult = { ok: true; output: OutputFile } | { ok: false; error: AppError };
 
-function drawTextWatermark(page: PDFPage, font: PDFFont, options: TextWatermarkOptions): void {
-  const { width: pageWidth, height: pageHeight } = page.getSize();
-  const textWidth = font.widthOfTextAtSize(options.text, options.fontSize);
-  const textHeight = font.heightAtSize(options.fontSize);
-  const { x, y } = resolveAnchor(options.position, pageWidth, pageHeight, textWidth, textHeight);
-  const { r, g, b } = hexToRgbUnit(options.color);
-
-  page.drawText(options.text, {
-    x,
-    y,
-    size: options.fontSize,
-    font,
-    color: rgb(r, g, b),
-    opacity: options.opacity,
-    rotate: degrees(options.rotationDegrees),
-  });
-}
-
-function drawImageWatermark(page: PDFPage, image: PDFImage, options: ImageWatermarkOptions): void {
-  const { width: pageWidth, height: pageHeight } = page.getSize();
-  const drawWidth = pageWidth * (options.widthPercent / 100);
-  const drawHeight = drawWidth * (image.height / image.width);
-  const { x, y } = resolveAnchor(options.position, pageWidth, pageHeight, drawWidth, drawHeight);
-
-  page.drawImage(image, {
-    x,
-    y,
-    width: drawWidth,
-    height: drawHeight,
-    opacity: options.opacity,
-    rotate: degrees(options.rotationDegrees),
-  });
-}
-
 /** PRD-style extension (not in the original 11 tools): stamps text or an image onto every page. */
 export async function addWatermark(file: File, options: WatermarkOptions): Promise<WatermarkResult> {
   const bytes = await file.arrayBuffer();
@@ -77,13 +44,23 @@ export async function addWatermark(file: File, options: WatermarkOptions): Promi
   if (options.mode === "text") {
     if (!options.text.trim()) return { ok: false, error: errors.emptySelection("empty watermark text") };
     const font = await doc.embedFont(StandardFonts.HelveticaBold);
-    for (const page of doc.getPages()) drawTextWatermark(page, font, options);
+    const stamp = await makeTextStamp(doc, font, options.text, { ...options, bold: true });
+    for (const page of doc.getPages()) {
+      const at = placeAtAnchor(displayFrame(page), options.position, stamp.width, stamp.height, options.rotationDegrees);
+      stamp.draw(page, at, options.opacity);
+    }
   } else {
     const image =
       options.imageMimeType === "image/png"
         ? await doc.embedPng(options.imageBytes)
         : await doc.embedJpg(options.imageBytes);
-    for (const page of doc.getPages()) drawImageWatermark(page, image, options);
+    for (const page of doc.getPages()) {
+      const frame = displayFrame(page);
+      const width = frame.width * (options.widthPercent / 100);
+      const height = width * (image.height / image.width);
+      const at = placeAtAnchor(frame, options.position, width, height, options.rotationDegrees);
+      page.drawImage(image, { x: at.x, y: at.y, width, height, opacity: options.opacity, rotate: degrees(at.rotate) });
+    }
   }
 
   const output = await savePdfAsOutputFile(doc, `${basenameOf(file.name)}-watermarked.pdf`);

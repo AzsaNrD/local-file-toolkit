@@ -5,7 +5,7 @@ import { Info } from "lucide-react";
 import { getToolBySlug } from "@/lib/tools";
 import { type AppError } from "@/lib/errors";
 import { cropPdf, readFirstPageSize } from "@/lib/pdf/crop";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { ProgressBar } from "@/components/ProgressBar";
@@ -14,19 +14,23 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useToolRun } from "@/hooks/useToolRun";
 import { usePdfPagePreview } from "@/hooks/usePdfPagePreview";
+import { PageImage, PreviewPane } from "@/components/PagePreview";
+import { useT } from "@/hooks/useT";
+import { msg, type Msg } from "@/lib/i18n";
 
 const tool = getToolBySlug("crop-pdf")!;
 const PT_PER_MM = 72 / 25.4;
 
 type Side = "top" | "right" | "bottom" | "left";
-const SIDES: { key: Side; label: string }[] = [
-  { key: "top", label: "Top (mm)" },
-  { key: "right", label: "Right (mm)" },
-  { key: "bottom", label: "Bottom (mm)" },
-  { key: "left", label: "Left (mm)" },
+const SIDES: { key: Side; label: Msg }[] = [
+  { key: "top", label: msg("Top (mm)") },
+  { key: "right", label: msg("Right (mm)") },
+  { key: "bottom", label: msg("Bottom (mm)") },
+  { key: "left", label: msg("Left (mm)") },
 ];
 
 export default function CropPdfPage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const [margins, setMargins] = useState<Record<Side, number>>({ top: 10, right: 10, bottom: 10, left: 10 });
   const [pageSize, setPageSize] = useState<{ widthPt: number; heightPt: number } | null>(null);
@@ -34,7 +38,7 @@ export default function CropPdfPage() {
   const run = useToolRun();
 
   const file = items[0]?.file ?? null;
-  const preview = usePdfPagePreview(file, 1, 640);
+  const preview1 = usePdfPagePreview(file, 1);
 
   useEffect(() => {
     if (!file) return;
@@ -83,14 +87,47 @@ export default function CropPdfPage() {
     });
   }
 
+  const preview =
+    file && !loadError ? (
+      <PreviewPane note={t("The preview shows page 1. The same margins are cut from every page.")}>
+        <PageImage url={preview1.url} alt={t("First page of the PDF")} loading={preview1.loading} failed={preview1.failed}>
+          {pageSize && (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+              <div className="absolute inset-x-0 top-0 bg-black/55" style={{ height: `${share("top")}%` }} />
+              <div className="absolute inset-x-0 bottom-0 bg-black/55" style={{ height: `${share("bottom")}%` }} />
+              <div
+                className="absolute bg-black/55"
+                style={{ left: 0, width: `${share("left")}%`, top: `${share("top")}%`, bottom: `${share("bottom")}%` }}
+              />
+              <div
+                className="absolute bg-black/55"
+                style={{ right: 0, width: `${share("right")}%`, top: `${share("top")}%`, bottom: `${share("bottom")}%` }}
+              />
+              <div
+                className="absolute border border-dashed border-accent"
+                style={{
+                  left: `${share("left")}%`,
+                  right: `${share("right")}%`,
+                  top: `${share("top")}%`,
+                  bottom: `${share("bottom")}%`,
+                }}
+              />
+            </div>
+          )}
+        </PageImage>
+      </PreviewPane>
+    ) : undefined;
+
   if (run.status === "success") {
     return (
-      <ToolShell tool={tool}>
-        <ToolStep title="Result">
+      <ToolShell tool={tool} preview={preview}>
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={run.elapsedMs}
             inputSizeBytes={file?.size}
+            onEdit={run.reset}
+            editLabel={t("Back to editing")}
             onReset={clearFile}
           />
         </ToolStep>
@@ -101,14 +138,13 @@ export default function CropPdfPage() {
   const busy = run.status === "running";
 
   return (
-    <ToolShell tool={tool} error={loadError ?? (run.status === "error" ? run.error : null)}>
-      <ToolStep title="Step 1: File">
+    <ToolShell tool={tool} preview={preview} error={loadError ?? (run.status === "error" ? run.error : null)}>
+      <ToolStep title={t("File")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
             multiple={false}
             maxFiles={1}
-            maxFileSizeMB={tool.maxFileSizeMB}
             currentCount={items.length}
             onAccepted={(files) => {
               run.reset();
@@ -123,13 +159,13 @@ export default function CropPdfPage() {
       </ToolStep>
 
       {file && !loadError && (
-        <ToolStep title="Step 2: Margins to trim">
+        <ToolStep title={t("Margins to trim")}>
           <div className="flex flex-col gap-4">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3">
               {SIDES.map(({ key, label }) => (
                 <Input
                   key={key}
-                  label={label}
+                  label={t(label)}
                   type="number"
                   min={0}
                   step={1}
@@ -148,67 +184,32 @@ export default function CropPdfPage() {
               className="self-start"
               onClick={() => setMargins({ top: margins.top, right: margins.top, bottom: margins.top, left: margins.top })}
             >
-              Use the top value on all sides
+              {t("Use the top value on all sides")}
             </Button>
 
-            <div className="relative mx-auto w-full max-w-md overflow-hidden rounded-md border border-border bg-muted">
-              {preview.url ? (
-                // eslint-disable-next-line @next/next/no-img-element -- local data URL from a canvas
-                <img src={preview.url} alt="First page of the PDF" className="block h-auto w-full" />
-              ) : (
-                <div className="aspect-[3/4] w-full" />
-              )}
-              {pageSize && (
-                <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-                  <div className="absolute inset-x-0 top-0 bg-black/55" style={{ height: `${share("top")}%` }} />
-                  <div className="absolute inset-x-0 bottom-0 bg-black/55" style={{ height: `${share("bottom")}%` }} />
-                  <div
-                    className="absolute bg-black/55"
-                    style={{ left: 0, width: `${share("left")}%`, top: `${share("top")}%`, bottom: `${share("bottom")}%` }}
-                  />
-                  <div
-                    className="absolute bg-black/55"
-                    style={{ right: 0, width: `${share("right")}%`, top: `${share("top")}%`, bottom: `${share("bottom")}%` }}
-                  />
-                  <div
-                    className="absolute border border-dashed border-accent"
-                    style={{
-                      left: `${share("left")}%`,
-                      right: `${share("right")}%`,
-                      top: `${share("top")}%`,
-                      bottom: `${share("bottom")}%`,
-                    }}
-                  />
-                </div>
-              )}
-            </div>
-            <p className="text-sm text-muted-foreground">
-              The preview shows page 1. The same margins are cut from every page.
-            </p>
 
             <div className="flex items-start gap-2 rounded-md border border-border bg-muted p-3 text-sm text-foreground">
               <Info aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
               <p>
-                Cropping hides the trimmed edge but leaves it inside the file. To remove private
-                details for good, use Redact PDF instead.
+                {t("Cropping hides the trimmed edge but leaves it inside the file. To remove private details for good, use Redact PDF instead.")}
               </p>
             </div>
           </div>
         </ToolStep>
       )}
 
-      {busy ? (
-        <ToolStep title="Cropping">
-          <ProgressBar progress={null} label="Trimming pages..." />
-        </ToolStep>
-      ) : (
-        file &&
-        !loadError && (
-          <Button type="button" disabled={noChange} hint="Set a margin to trim first." onClick={handleRun} className="self-start">
-            Crop PDF
-          </Button>
-        )
-      )}
+      <ToolAction>
+        {busy ? (
+          <ProgressBar progress={null} label={t("Trimming pages...")} onCancel={run.cancel} />
+        ) : (
+          file &&
+          !loadError && (
+            <Button type="button" disabled={noChange} hint={t("Set a margin to trim first.")} onClick={handleRun} className="self-start">
+              {t("Crop PDF")}
+            </Button>
+          )
+        )}
+      </ToolAction>
     </ToolShell>
   );
 }

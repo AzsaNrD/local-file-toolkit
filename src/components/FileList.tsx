@@ -1,10 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown, ChevronUp, FileText, GripVertical, X } from "lucide-react";
+import { usePathname } from "next/navigation";
+import { ChevronDown, ChevronUp, FileText, GripVertical, Info, X } from "lucide-react";
 import { formatBytes } from "@/lib/format";
+import { getToolBySlug } from "@/lib/tools";
 import { Button } from "@/components/ui/Button";
 import { Lightbox } from "@/components/Lightbox";
+import { useT } from "@/hooks/useT";
 
 export interface FileListItem {
   id: string;
@@ -24,6 +27,26 @@ export interface FileListProps {
   disabled?: boolean;
 }
 
+/** Nothing is refused for its size, so a heavy file gets a warning before the work starts. */
+function LargeFileNote({ files }: { files: File[] }) {
+  const t = useT();
+  const tool = getToolBySlug(usePathname().split("/")[2] ?? "");
+  const large = tool ? files.filter((file) => file.size > tool.largeFileMB * 1024 * 1024) : [];
+  if (!tool || large.length === 0) return null;
+  const size = formatBytes(large.reduce((sum, file) => sum + file.size, 0));
+  return (
+    <p role="status" className="flex items-start gap-2 rounded-md bg-muted p-3 text-sm text-foreground">
+      <Info aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+      <span>
+        {large.length === 1 ? t("Large file ({size}).", { size }) : t("{count} large files ({size}).", { count: large.length, size })}{" "}
+        {tool.mode === "server"
+          ? t("You can go on, but it may take several minutes.")
+          : t("You can go on, but it may take a while and use a lot of memory. If this tab stops responding, close other tabs or use a smaller file.")}
+      </span>
+    </p>
+  );
+}
+
 export function FileList({
   items,
   onRemove,
@@ -32,6 +55,7 @@ export function FileList({
   onReorder,
   disabled,
 }: FileListProps) {
+  const t = useT();
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [lightboxId, setLightboxId] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -63,7 +87,7 @@ export function FileList({
     const [moved] = next.splice(fromIndex, 1);
     next.splice(toIndex, 0, moved);
     onReorder(next);
-    setAnnouncement(`${moved.file.name} moved to position ${toIndex + 1} of ${items.length}`);
+    setAnnouncement(t("{fileName} moved to position {position} of {itemsCount}", { fileName: moved.file.name, position: toIndex + 1, itemsCount: items.length }));
   }
 
   return (
@@ -71,6 +95,7 @@ export function FileList({
       <p role="status" className="sr-only">
         {announcement}
       </p>
+      <LargeFileNote files={items.map((item) => item.file)} />
       <ul className="flex flex-col gap-2">
         {items.map((item, index) => (
           <li
@@ -79,7 +104,7 @@ export function FileList({
             onDragStart={() => setDraggedId(item.id)}
             onDragOver={(event) => reorderable && event.preventDefault()}
             onDrop={() => handleDrop(item.id)}
-            className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border bg-surface px-3 py-2 ${
+            className={`animate-result-in flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border bg-surface px-3 py-2 ${
               draggedId === item.id ? "opacity-50" : ""
             }`}
           >
@@ -93,7 +118,7 @@ export function FileList({
               <button
                 type="button"
                 onClick={() => setLightboxId(item.id)}
-                aria-label={`Enlarge preview for ${item.file.name}`}
+                aria-label={t("Enlarge preview for {fileName}", { fileName: item.file.name })}
                 className="h-11 w-11 shrink-0 overflow-hidden rounded focus-ring"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element -- local object URL, not a Next-optimizable remote asset */}
@@ -118,7 +143,7 @@ export function FileList({
                     size="sm"
                     disabled={disabled}
                     aria-disabled={index === 0 || undefined}
-                    aria-label={`Move ${item.file.name} up`}
+                    aria-label={t("Move {fileName} up", { fileName: item.file.name })}
                     onClick={() => moveItem(item.id, -1)}
                     className={index === 0 ? "opacity-40" : ""}
                   >
@@ -130,7 +155,7 @@ export function FileList({
                     size="sm"
                     disabled={disabled}
                     aria-disabled={index === items.length - 1 || undefined}
-                    aria-label={`Move ${item.file.name} down`}
+                    aria-label={t("Move {fileName} down", { fileName: item.file.name })}
                     onClick={() => moveItem(item.id, 1)}
                     className={index === items.length - 1 ? "opacity-40" : ""}
                   >
@@ -143,7 +168,7 @@ export function FileList({
                 variant="ghost"
                 size="sm"
                 disabled={disabled}
-                aria-label={`Remove ${item.file.name}`}
+                aria-label={t("Remove {fileName}", { fileName: item.file.name })}
                 onClick={() => onRemove(item.id)}
               >
                 <X aria-hidden="true" className="h-4 w-4" />
@@ -152,16 +177,18 @@ export function FileList({
           </li>
         ))}
       </ul>
-      <Button
-        type="button"
-        variant="secondary"
-        size="sm"
-        disabled={disabled}
-        onClick={onClearAll}
-        className="self-start"
-      >
-        Clear all
-      </Button>
+      {items.length > 1 && (
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={disabled}
+          onClick={onClearAll}
+          className="self-start"
+        >
+          {t("Clear all")}
+        </Button>
+      )}
       {lightboxItem?.thumbnailUrl && (
         <Lightbox
           src={lightboxItem.thumbnailUrl}

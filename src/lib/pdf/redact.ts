@@ -1,4 +1,5 @@
 import { PDFDocument } from "pdf-lib";
+import { copyPagesLinked } from "./copy-pages";
 import { basenameOf, loadPdf, savePdfAsOutputFile } from "./load";
 import { canvasToBlob } from "@/lib/image/resize";
 import { errors, fromPdfJsError, type AppError } from "@/lib/errors";
@@ -50,11 +51,14 @@ export async function redactPdf(
     const scale = options.dpi / 72;
     let done = 0;
 
+    // Untouched pages are copied in one call, so links between them still work in the new file.
+    const untouched = source.getPageIndices().filter((index) => !(boxesByPage[index + 1]?.length > 0));
+    const copies = await copyPagesLinked(result, source, untouched);
+
     for (let pageNumber = 1; pageNumber <= source.getPageCount(); pageNumber++) {
       const boxes = boxesByPage[pageNumber] ?? [];
       if (boxes.length === 0) {
-        const [copied] = await result.copyPages(source, [pageNumber - 1]);
-        result.addPage(copied);
+        result.addPage(copies[untouched.indexOf(pageNumber - 1)]);
         continue;
       }
 
@@ -97,7 +101,7 @@ export async function redactPdf(
     }
 
     await pdf.loadingTask.destroy();
-    const output = await savePdfAsOutputFile(result, `${basenameOf(file.name)}-redacted.pdf`);
+    const output = await savePdfAsOutputFile(result, `${basenameOf(file.name)}-redacted.pdf`, { pagesRemoved: true });
     return { ok: true, output };
   } catch (thrown) {
     return { ok: false, error: fromPdfJsError(thrown) };

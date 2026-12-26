@@ -21,6 +21,8 @@ export function matchesAccept(
   file: { name: string; type: string },
   accept: Record<string, string[]>,
 ): boolean {
+  // An empty map is a tool that takes any file.
+  if (Object.keys(accept).length === 0) return true;
   const name = file.name.toLowerCase();
   return Object.entries(accept).some(
     ([mime, extensions]) =>
@@ -41,7 +43,6 @@ export function takeHandoff(accept: Record<string, string[]>): File[] {
 export interface HandoffCandidate {
   name: string;
   mimeType: string;
-  sizeBytes: number;
 }
 
 /** Tools that could take every one of these outputs as input, other than the one they came from. */
@@ -54,10 +55,6 @@ export function compatibleTools(
     (tool) =>
       tool.slug !== currentSlug &&
       outputs.length <= (tool.multiple ? tool.maxFiles : 1) &&
-      outputs.every(
-        (output) =>
-          output.sizeBytes <= tool.maxFileSizeMB * 1024 * 1024 &&
-          matchesAccept({ name: output.name, type: output.mimeType }, tool.accept),
-      ),
+      outputs.every((output) => matchesAccept({ name: output.name, type: output.mimeType }, tool.accept)),
   );
 }

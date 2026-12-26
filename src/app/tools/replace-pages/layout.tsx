@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import { getToolBySlug } from "@/lib/tools";
+import { pageTitle } from "@/lib/tools";
 
-export const metadata: Metadata = { title: getToolBySlug("replace-pages")?.title };
+export const metadata: Metadata = { title: pageTitle("replace-pages") };
 
 export default function ToolLayout({ children }: { children: React.ReactNode }) {
   return children;

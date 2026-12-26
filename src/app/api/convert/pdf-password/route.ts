@@ -5,7 +5,7 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { detectGhostscriptCapability } from "@/lib/ghostscript";
-import { errorResponse, runProcessCapturing, safeDownloadBasename } from "@/lib/server-convert";
+import { errorResponse, runProcess, safeDownloadBasename, timeoutFor } from "@/lib/server-convert";
 
 // Not in the PRD. Added at the project owner's request, following the same
 // capability-gated Ghostscript pattern as compress-pdf: pdf-lib can neither
@@ -13,18 +13,29 @@ import { errorResponse, runProcessCapturing, safeDownloadBasename } from "@/lib/
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
-const MAX_FILE_SIZE_MB = 100;
+// Waiting times below are for files up to this size; larger ones get more time in proportion.
+const USUAL_FILE_MB = 100;
 const TIMEOUT_MS = 120_000;
 // Ghostscript's pdfwrite accepts passwords up to 32 bytes.
 const MAX_NEW_PASSWORD_LENGTH = 32;
 const MAX_UNLOCK_PASSWORD_LENGTH = 128;
 
+// Left to itself, pdfwrite turns pictures without loss into JPEGs. A password should not cost quality.
+const KEEP_PICTURES = [
+  ...["Color", "Gray"].flatMap((kind) => [
+    `-dAutoFilter${kind}Images=false`,
+    `-d${kind}ImageFilter=/FlateEncode`,
+    `-dDownsample${kind}Images=false`,
+  ]),
+  "-dDownsampleMonoImages=false",
+  "-dPassThroughJPEGImages=true",
+  "-dPassThroughJPXImages=true",
+  "-sColorConversionStrategy=LeaveColorUnchanged",
+];
+
 const fileMetaSchema = z.object({
   name: z.string().min(1).regex(/\.pdf$/i, "must be a .pdf file"),
-  size: z
-    .number()
-    .positive()
-    .max(MAX_FILE_SIZE_MB * 1024 * 1024),
+  size: z.number().positive(),
 });
 
 /** Printable ASCII only: the PDF password format has no single agreed encoding beyond it. */
@@ -53,7 +64,7 @@ export async function POST(request: Request) {
         return errorResponse(
           400,
           "UNKNOWN",
-          `Use a password of ${MAX_NEW_PASSWORD_LENGTH} characters or fewer.`,
+          "This password is too long.",
         );
       }
       if (!PRINTABLE_ASCII.test(password)) {
@@ -69,14 +80,7 @@ export async function POST(request: Request) {
 
     const parsedMeta = fileMetaSchema.safeParse({ name: file.name, size: file.size });
     if (!parsedMeta.success) {
-      const tooLarge = file.size > MAX_FILE_SIZE_MB * 1024 * 1024;
-      return tooLarge
-        ? errorResponse(
-            413,
-            "FILE_TOO_LARGE",
-            `This file is larger than the ${MAX_FILE_SIZE_MB} MB limit for this tool.`,
-          )
-        : errorResponse(400, "UNSUPPORTED_TYPE", "This tool only accepts PDF files.");
+      return errorResponse(400, "UNSUPPORTED_TYPE", "This tool only accepts PDF files.");
     }
 
     const ghostscript = await detectGhostscriptCapability();
@@ -95,7 +99,15 @@ export async function POST(request: Request) {
     await writeFile(inputPath, Buffer.from(await file.arrayBuffer()));
 
     // PRD 12.6: an argument array, never a shell string, so the password cannot be interpreted as a command.
-    const baseArgs = ["-sDEVICE=pdfwrite", "-dNOPAUSE", "-dBATCH", "-dQUIET", `-sOutputFile=${outputPath}`];
+    const baseArgs = [
+      "-sDEVICE=pdfwrite",
+      "-dSAFER",
+      "-dNOPAUSE",
+      "-dBATCH",
+      "-dQUIET",
+      ...KEEP_PICTURES,
+      `-sOutputFile=${outputPath}`,
+    ];
     const args =
       action === "protect"
         ? [
@@ -110,7 +122,7 @@ export async function POST(request: Request) {
           ]
         : [`-sPDFPassword=${password}`, ...baseArgs, inputPath];
 
-    const outcome = await runProcessCapturing(ghostscript.path, args, TIMEOUT_MS);
+    const outcome = await runProcess(ghostscript.path, args, timeoutFor(TIMEOUT_MS, file.size, USUAL_FILE_MB), request.signal);
 
     if (outcome.status === "timeout") {
       return errorResponse(504, "TIMEOUT", "This took too long and was stopped.");

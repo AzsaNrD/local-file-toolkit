@@ -4,9 +4,9 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { getToolBySlug } from "@/lib/tools";
 import { loadPdf } from "@/lib/pdf/load";
-import { errors, type AppError } from "@/lib/errors";
+import { fromLoadError, type AppError } from "@/lib/errors";
 import type { ImageOutputFormat, Resolution } from "@/lib/pdf/to-image";
-import { ToolShell, ToolStep } from "@/components/ToolShell";
+import { ToolAction, ToolShell, ToolStep } from "@/components/ToolShell";
 import { FileDropzone } from "@/components/FileDropzone";
 import { FileList, type FileListItem } from "@/components/FileList";
 import { ProgressBar } from "@/components/ProgressBar";
@@ -16,16 +16,19 @@ import { Slider } from "@/components/ui/Slider";
 import { Button } from "@/components/ui/Button";
 import { useToolRun } from "@/hooks/useToolRun";
 import { useStoredState, oneOf } from "@/hooks/useStoredState";
+import { useT } from "@/hooks/useT";
+import { msg, type Msg } from "@/lib/i18n";
 
 const tool = getToolBySlug("pdf-to-image")!;
 
-const RESOLUTION_OPTIONS: { value: Resolution; label: string }[] = [
-  { value: "low", label: "Low (72 DPI)" },
-  { value: "medium", label: "Medium (150 DPI)" },
-  { value: "high", label: "High (300 DPI)" },
+const RESOLUTION_OPTIONS: { value: Resolution; label: Msg }[] = [
+  { value: "low", label: msg("Low (72 DPI)") },
+  { value: "medium", label: msg("Medium (150 DPI)") },
+  { value: "high", label: msg("High (300 DPI)") },
 ];
 
 export default function PdfToImagePage() {
+  const t = useT();
   const [items, setItems] = useState<FileListItem[]>([]);
   const [pageCount, setPageCount] = useState<number | null>(null);
   const [format, setFormat] = useStoredState<ImageOutputFormat>("pdf-to-image.format", "png", oneOf(["png", "jpeg"]));
@@ -52,8 +55,8 @@ export default function PdfToImagePage() {
       // here (e.g. a missing page tree), so this needs its own guard rather
       // than trusting loadPdf's ok:true to mean "safe to read".
       setPageCount(result.doc.getPageCount());
-    })().catch(() => {
-      if (!cancelled) setLoadError(errors.corruptFile());
+    })().catch((thrown) => {
+      if (!cancelled) setLoadError(fromLoadError(thrown));
     });
     return () => {
       cancelled = true;
@@ -70,7 +73,7 @@ export default function PdfToImagePage() {
   async function handleRun() {
     if (!file) return;
     if (pageCount && pageCount > 30 && resolution === "high") {
-      toast.warning(`Rendering ${pageCount} pages at 300 DPI can take a while and use a lot of memory.`);
+      toast.warning(t("Rendering {pageCount} pages at 300 DPI can take a while and use a lot of memory.", { pageCount }));
     }
     await run.run(async (setProgress) => {
       const { pdfToImages } = await import("@/lib/pdf/to-image");
@@ -92,12 +95,13 @@ export default function PdfToImagePage() {
   if (run.status === "success") {
     return (
       <ToolShell tool={tool}>
-        <ToolStep title="Result">
+        <ToolStep title={t("Result")}>
           <ResultPanel
             outputs={run.outputs}
             elapsedMs={run.elapsedMs}
             inputSizeBytes={file?.size}
             zipFilename={`${file?.name.replace(/\.pdf$/i, "") ?? "pages"}.zip`}
+            onEdit={run.reset}
             onReset={handleReset}
           />
         </ToolStep>
@@ -107,13 +111,12 @@ export default function PdfToImagePage() {
 
   return (
     <ToolShell tool={tool} error={loadError ?? (run.status === "error" ? run.error : null)}>
-      <ToolStep title="Step 1: File">
+      <ToolStep title={t("File")}>
         <div className="flex flex-col gap-4">
           <FileDropzone
             accept={tool.accept}
             multiple={false}
             maxFiles={1}
-            maxFileSizeMB={tool.maxFileSizeMB}
             currentCount={items.length}
             onAccepted={(files) => {
               run.reset();
@@ -126,21 +129,21 @@ export default function PdfToImagePage() {
           <FileList
             items={items.map((item) => ({
               ...item,
-              meta: pageCount ? `${pageCount} pages` : undefined,
+              meta: pageCount ? t("{pageCount} pages", { pageCount }) : undefined,
             }))}
             onRemove={clearFile}
             onClearAll={clearFile}
             disabled={run.status === "running"}
           />
-          {isLoadingPageCount && <ProgressBar progress={null} label="Reading PDF..." />}
+          {isLoadingPageCount && <ProgressBar progress={null} label={t("Reading PDF...")} />}
         </div>
       </ToolStep>
 
       {file && pageCount && (
-        <ToolStep title="Step 2: Options">
+        <ToolStep title={t("Options")}>
           <div className="flex flex-col gap-4">
             <Select
-              label="Format"
+              label={t("Format")}
               options={[
                 { value: "png", label: "PNG" },
                 { value: "jpeg", label: "JPEG" },
@@ -150,7 +153,7 @@ export default function PdfToImagePage() {
             />
             {format === "jpeg" && (
               <Slider
-                label="Quality"
+                label={t("Quality")}
                 min={0.1}
                 max={1}
                 step={0.05}
@@ -160,7 +163,7 @@ export default function PdfToImagePage() {
               />
             )}
             <Select
-              label="Resolution"
+              label={t("Resolution")}
               options={RESOLUTION_OPTIONS}
               value={resolution}
               onChange={(e) => setResolution(e.target.value as Resolution)}
@@ -169,18 +172,18 @@ export default function PdfToImagePage() {
         </ToolStep>
       )}
 
-      {run.status === "running" ? (
-        <ToolStep title="Rendering">
-          <ProgressBar progress={run.progress} label="Rendering pages..." />
-        </ToolStep>
-      ) : (
-        file &&
-        pageCount && (
-          <Button type="button" onClick={handleRun} className="self-start">
-            Render {pageCount} page{pageCount === 1 ? "" : "s"}
-          </Button>
-        )
-      )}
+      <ToolAction>
+        {run.status === "running" ? (
+          <ProgressBar progress={run.progress} label={t("Rendering pages...")} onCancel={run.cancel} />
+        ) : (
+          file &&
+          pageCount && (
+            <Button type="button" onClick={handleRun} className="self-start">
+              {t("Render {pageCount} page{s}", { pageCount, s: pageCount === 1 ? "" : "s" })}
+            </Button>
+          )
+        )}
+      </ToolAction>
     </ToolShell>
   );
 }

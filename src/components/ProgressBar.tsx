@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/Button";
+import { useT } from "@/hooks/useT";
 
 export interface ProgressBarProps {
   /** 0 to 100, or null for an indeterminate operation. */
@@ -8,9 +10,12 @@ export interface ProgressBarProps {
   label?: string;
   /** What is being worked on right now, for a batch ("File 2 of 5 · name.docx"). */
   detail?: string | null;
+  /** Shows a Cancel button. Leave it out for loading that the person did not start. */
+  onCancel?: () => void;
 }
 
-export function ProgressBar({ progress, label, detail }: ProgressBarProps) {
+export function ProgressBar({ progress, label, detail, onCancel }: ProgressBarProps) {
+  const t = useT();
   const determinate = progress !== null;
   const containerRef = useRef<HTMLDivElement>(null);
   const [seconds, setSeconds] = useState(0);
@@ -36,7 +41,7 @@ export function ProgressBar({ progress, label, detail }: ProgressBarProps) {
     .filter(Boolean)
     .join(" · ");
 
-  return (
+  const bar = (
     <div
       ref={containerRef}
       tabIndex={-1}
@@ -44,7 +49,7 @@ export function ProgressBar({ progress, label, detail }: ProgressBarProps) {
       aria-valuenow={determinate ? Math.round(progress) : undefined}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-label={label ?? "Working"}
+      aria-label={label ?? t("Working")}
       className="flex flex-col gap-2 outline-none"
     >
       <div className="h-2 w-full overflow-hidden rounded-sm bg-muted">
@@ -62,6 +67,17 @@ export function ProgressBar({ progress, label, detail }: ProgressBarProps) {
         {readout && <p className="shrink-0 tabular-nums">{readout}</p>}
       </div>
       {detail && <p className="break-all font-mono text-xs text-muted-foreground">{detail}</p>}
+    </div>
+  );
+  if (!onCancel) return bar;
+
+  // Outside the progressbar element: assistive technology ignores anything nested in one.
+  return (
+    <div className="flex flex-col gap-4">
+      {bar}
+      <Button type="button" variant="secondary" onClick={onCancel} className="self-start">
+        {t("Cancel")}
+      </Button>
     </div>
   );
 }

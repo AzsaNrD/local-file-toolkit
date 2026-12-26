@@ -1,23 +1,34 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Search } from "lucide-react";
+import { FolderOpen, Pin, Search, X } from "lucide-react";
 import { ToolIcon } from "@/components/ToolIcon";
-import { CategoryFilter } from "@/components/CategoryFilter";
+import { GroupFilter } from "@/components/GroupFilter";
+import { SupportMenu } from "@/components/SupportMenu";
+import { LanguageSwitch } from "@/components/LanguageSwitch";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { UpdateNotice } from "@/components/UpdateNotice";
+import { Button } from "@/components/ui/Button";
 import { TOOLS, requiredCapabilities } from "@/lib/tools";
 import {
-  CATEGORY_LABELS,
-  CATEGORY_ORDER,
-  parseCategoryFilter,
-  type CategoryFilterValue,
+  GROUP_LABELS,
+  filterLabel,
+  groupTools,
+  matchesFilter,
+  matchesQuery,
+  parseGroupFilter,
+  type GroupFilterValue,
 } from "@/lib/categories";
 import type { ToolDefinition } from "@/lib/types";
-import { Card } from "@/components/ui/Card";
 import { useCapabilities } from "@/hooks/useCapabilities";
+import { togglePinned, usePinnedTools, useRecentTools } from "@/hooks/useToolShortcuts";
+import { compatibleTools, setHandoff } from "@/lib/handoff";
+import { formatBytes } from "@/lib/format";
 import type { Capability } from "@/lib/types";
+import { useT } from "@/hooks/useT";
+import { translate } from "@/lib/i18n";
 
 const CAPABILITY_LABELS: Record<Capability, string> = {
   libreoffice: "LibreOffice",
@@ -25,61 +36,213 @@ const CAPABILITY_LABELS: Record<Capability, string> = {
   word: "Microsoft Word",
 };
 
-function ToolCard({ tool }: { tool: ToolDefinition }) {
+function useMissingProgram(tool: ToolDefinition): string | null {
   const { capabilities, loading } = useCapabilities();
   const required = requiredCapabilities(tool);
-  const unavailable =
-    required.length > 0 && !loading && !required.some((name) => capabilities[name].available);
+  if (loading || required.length === 0 || required.some((name) => capabilities[name].available)) return null;
+  return required.map((name) => CAPABILITY_LABELS[name]).join(` ${translate("or")} `);
+}
 
-  const requiredLabel =
-    required.length > 0 ? required.map((name) => CAPABILITY_LABELS[name]).join(" or ") : null;
+interface ToolRowProps {
+  tool: ToolDefinition;
+  pinned: boolean;
+  onOpen?: () => void;
+}
 
+function ToolRow({ tool, pinned, onOpen }: ToolRowProps) {
+  const t = useT();
+  const missing = useMissingProgram(tool);
   return (
-    <Link
-      href={`/tools/${tool.slug}`}
-      className="group block h-full rounded-lg focus-visible:outline-none"
-      title={unavailable ? `${requiredLabel} is not installed on this computer` : undefined}
-    >
-      {/* Focus lands on the <a>, so the ring is driven by group-focus-visible.
-          No dimming when unavailable: the "Needs X" badge carries that state
-          and faded text would drop below AA. */}
-      <Card className="flex h-full flex-col gap-3 transition-colors hover:border-accent hover:shadow-glow group-focus-visible:border-accent group-focus-visible:shadow-glow group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-ring">
-        <div className="flex items-start justify-between gap-2">
-          <ToolIcon name={tool.icon} className="h-6 w-6 text-accent" />
-          {unavailable && requiredLabel && (
-            <span className="rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-xs font-medium text-muted-foreground">
-              Needs {requiredLabel}
+    <li className="group/row relative">
+      <Link
+        href={`/tools/${tool.slug}`}
+        onClick={onOpen}
+        title={missing ? t("{missing} is not installed on this computer", { missing }) : undefined}
+        className="flex h-full items-start gap-3 rounded-lg border border-border bg-surface py-3 pl-4 pr-12 transition-[border-color,box-shadow] duration-150 hover:border-accent hover:shadow-glow focus-ring"
+      >
+        <ToolIcon name={tool.icon} className="mt-0.5 h-5 w-5 shrink-0 text-accent" />
+        <span className="min-w-0">
+          <span className="block font-mono text-sm font-semibold text-foreground">{t(tool.title)}</span>
+          <span className="mt-0.5 block text-xs text-muted-foreground">{t(tool.description)}</span>
+          {missing && (
+            <span className="mt-1.5 inline-block rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground">
+              {t("Needs {missing}", { missing })}
             </span>
           )}
-        </div>
-        <div>
-          <h3 className="font-mono text-sm font-semibold text-foreground">{tool.title}</h3>
-          <p className="mt-1 text-sm text-muted-foreground">{tool.description}</p>
-        </div>
-      </Card>
-    </Link>
+        </span>
+      </Link>
+      {/* Beside the link, not inside it: a button nested in a link cannot be reached reliably.
+          On a mouse it appears with the row's hover; touch screens always show it. */}
+      <button
+        type="button"
+        aria-pressed={pinned}
+        aria-label={t("Pin {title}", { title: t(tool.title) })}
+        title={pinned ? t("Unpin") : t("Pin to the top")}
+        onClick={() => togglePinned(tool.slug)}
+        className={`absolute right-0.5 top-0.5 inline-flex h-11 w-11 items-center justify-center rounded-md transition-[color,opacity] duration-150 hover:text-accent focus-ring ${
+          pinned
+            ? "text-accent"
+            : "text-muted-foreground focus-visible:opacity-100 group-hover/row:opacity-100 [@media(hover:hover)]:opacity-0"
+        }`}
+      >
+        <Pin aria-hidden="true" className={`h-4 w-4 ${pinned ? "fill-current" : ""}`} />
+      </button>
+    </li>
+  );
+}
+
+function ShortcutRow({ title, tools }: { title: string; tools: ToolDefinition[] }) {
+  const t = useT();
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="font-mono text-sm font-semibold text-muted-foreground">{title}</h2>
+      <ul className="flex flex-wrap gap-2">
+        {tools.map((tool) => (
+          <li key={tool.slug}>
+            <Link
+              href={`/tools/${tool.slug}`}
+              className="inline-flex h-11 items-center gap-2 rounded-md border border-border-strong bg-surface px-3 text-sm text-foreground hover:border-accent hover:text-accent focus-ring"
+            >
+              <ToolIcon name={tool.icon} className="h-4 w-4 shrink-0 text-accent" />
+              {t(tool.title)}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Pinned and recently used tools. Renders nothing for someone new, so their first view is unchanged. */
+function Shortcuts() {
+  const t = useT();
+  const pinned = usePinnedTools();
+  const recent = useRecentTools().filter((tool) => !pinned.includes(tool));
+  if (pinned.length === 0 && recent.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-4">
+      {pinned.length > 0 && <ShortcutRow title={t("Pinned")} tools={pinned} />}
+      {recent.length > 0 && <ShortcutRow title={t("Recent")} tools={recent} />}
+    </div>
+  );
+}
+
+function describeFiles(files: File[]): string {
+  const size = formatBytes(files.reduce((sum, file) => sum + file.size, 0));
+  return files.length === 1 ? `${files[0].name} · ${size}` : translate("{filesCount} files · {size}", { filesCount: files.length, size });
+}
+
+/**
+ * Start from the file instead of the tool: drop it anywhere on the page, and the cards below
+ * narrow to the tools that can open it.
+ */
+function FilePicker({ files, onFiles }: { files: File[]; onFiles: (files: File[]) => void }) {
+  const t = useT();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+
+  useEffect(() => {
+    // Enter and leave also fire for every element the pointer crosses, so they are counted.
+    let depth = 0;
+    const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
+    function handleEnter(event: DragEvent) {
+      if (!hasFiles(event)) return;
+      depth++;
+      setDragging(true);
+    }
+    function handleLeave(event: DragEvent) {
+      if (!hasFiles(event)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setDragging(false);
+    }
+    function handleOver(event: DragEvent) {
+      // Without this the browser opens the file itself and leaves the app.
+      if (hasFiles(event)) event.preventDefault();
+    }
+    function handleDrop(event: DragEvent) {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      depth = 0;
+      setDragging(false);
+      const dropped = Array.from(event.dataTransfer?.files ?? []);
+      if (dropped.length > 0) onFiles(dropped);
+    }
+    window.addEventListener("dragenter", handleEnter);
+    window.addEventListener("dragleave", handleLeave);
+    window.addEventListener("dragover", handleOver);
+    window.addEventListener("drop", handleDrop);
+    return () => {
+      window.removeEventListener("dragenter", handleEnter);
+      window.removeEventListener("dragleave", handleLeave);
+      window.removeEventListener("dragover", handleOver);
+      window.removeEventListener("drop", handleDrop);
+    };
+  }, [onFiles]);
+
+  return (
+    <div
+      className={`flex flex-wrap items-center gap-x-4 gap-y-4 rounded-lg border-2 border-dashed px-5 py-6 lg:min-h-48 lg:content-center lg:px-8 transition-colors duration-150 ${
+        dragging ? "border-accent bg-accent/10 shadow-glow" : "border-border-strong bg-surface"
+      }`}
+    >
+      <p role="status" className="min-w-0 flex-1 basis-64 break-words text-sm text-foreground lg:basis-full">
+        {dragging ? (
+          t("Drop it to see which tools can open it.")
+        ) : files.length > 0 ? (
+          <>
+            <span className="break-all font-mono">{describeFiles(files)}</span>
+            <span className="block text-muted-foreground">{files.length === 1 ? t("Pick a tool below to open it.") : t("Pick a tool below to open them.")}</span>
+          </>
+        ) : (
+          <>
+            <span className="block text-base font-medium">{t("Drop a file anywhere on this page")}</span>
+            <span className="mt-1 block text-muted-foreground">{t("The list below then shows only the tools that can open it.")}</span>
+          </>
+        )}
+      </p>
+      <input
+        ref={inputRef}
+        type="file"
+        multiple
+        tabIndex={-1}
+        aria-hidden="true"
+        className="sr-only"
+        onChange={(event) => {
+          const chosen = Array.from(event.target.files ?? []);
+          // Cleared so choosing the same file again still counts as a change.
+          event.target.value = "";
+          if (chosen.length > 0) onFiles(chosen);
+        }}
+      />
+      <Button type="button" variant="secondary" onClick={() => inputRef.current?.click()}>
+        <FolderOpen aria-hidden="true" className="h-4 w-4" />
+        {files.length > 0 ? t("Choose another") : t("Choose a file")}
+      </Button>
+      {files.length > 0 && (
+        <Button type="button" variant="ghost" onClick={() => onFiles([])}>
+          <X aria-hidden="true" className="h-4 w-4" />
+          {t("Show all tools")}
+        </Button>
+      )}
+    </div>
   );
 }
 
 const FILTER_PARAM = "category";
 const QUERY_PARAM = "q";
 
-/** Every word typed must appear in the tool's name, description, or address. */
-function matchesQuery(tool: ToolDefinition, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return true;
-  const haystack = `${tool.title} ${tool.description} ${tool.slug.replace(/-/g, " ")}`.toLowerCase();
-  return words.every((word) => haystack.includes(word));
-}
-
-function countsFor(query: string): Record<CategoryFilterValue, number> {
-  const matching = TOOLS.filter((tool) => matchesQuery(tool, query));
+function countsFor(tools: ToolDefinition[], query: string): Record<GroupFilterValue, number> {
+  const matching = tools.filter((tool) => matchesQuery(tool, query));
+  const count = (filter: GroupFilterValue) => matching.filter((tool) => matchesFilter(tool, filter)).length;
   return {
-    all: matching.length,
-    pdf: matching.filter((tool) => tool.category === "pdf").length,
-    image: matching.filter((tool) => tool.category === "image").length,
-    convert: matching.filter((tool) => tool.category === "convert").length,
-    utility: matching.filter((tool) => tool.category === "utility").length,
+    all: count("all"),
+    pdf: count("pdf"),
+    edit: count("edit"),
+    pages: count("pages"),
+    convert: count("convert"),
+    protect: count("protect"),
+    images: count("images"),
+    files: count("files"),
   };
 }
 
@@ -89,18 +252,28 @@ function ToolBrowserView({
   onChange,
   query,
   onQueryChange,
+  onReset,
+  notice,
 }: {
-  filter: CategoryFilterValue;
-  onChange: (value: CategoryFilterValue) => void;
+  filter: GroupFilterValue;
+  onChange: (value: GroupFilterValue) => void;
   query: string;
   onQueryChange: (value: string) => void;
+  /** Clears search and category together. */
+  onReset: () => void;
+  /** Shown under the introduction. */
+  notice?: React.ReactNode;
 }) {
+  const t = useT();
   const searchRef = useRef<HTMLInputElement>(null);
-  const counts = countsFor(query);
-  const visibleCategories = CATEGORY_ORDER.filter(
-    (category) => filter === "all" || category === filter,
-  );
-
+  const pinned = usePinnedTools();
+  const [files, setFiles] = useState<File[]>([]);
+  const tools = useMemo(() => {
+    if (files.length === 0) return TOOLS;
+    return compatibleTools(files.map(({ name, type }) => ({ name, mimeType: type })), null);
+  }, [files]);
+  const counts = countsFor(tools, query);
+  const browsing = files.length === 0 && filter === "all" && query.trim() === "";
   // "/" and Ctrl+K jump to the search box, unless the person is already typing in a field.
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
@@ -122,18 +295,26 @@ function ToolBrowserView({
     return () => document.removeEventListener("keydown", handleKey);
   }, []);
 
-  const sections = visibleCategories
-    .map((category) => ({
-      category,
-      tools: TOOLS.filter((tool) => tool.category === category && matchesQuery(tool, query)),
-    }))
-    .filter((section) => section.tools.length > 0);
+  const sections = groupTools(tools.filter((tool) => matchesFilter(tool, filter) && matchesQuery(tool, query)));
 
   return (
     <>
-      {/* Solid background, not blur: the bar stays readable over the card grid when it sticks.
-          From sm up the theme toggle is fixed in the corner, so the bar keeps right padding clear of it until lg. */}
-      <div className="sticky top-0 z-10 -mx-4 flex flex-col gap-3 border-b border-border bg-background px-4 py-3 sm:-mx-6 sm:px-6 sm:pr-16 lg:pr-6">
+      <div className="grid gap-6 lg:mb-3 lg:grid-cols-2 lg:gap-10">
+        <div className="flex flex-col justify-center gap-3">
+          <h1 className="text-balance font-mono text-2xl font-semibold leading-tight text-foreground sm:text-3xl sm:leading-tight">
+            {t("PDF, image and Office tools that never upload your files")}
+          </h1>
+          <p className="max-w-prose text-base text-muted-foreground">
+            {t("Most of the {count} tools run right in this window. A few hand the file to Microsoft Office, LibreOffice or Ghostscript on this computer.", { count: TOOLS.length })}
+          </p>
+          {notice}
+        </div>
+        <FilePicker files={files} onFiles={setFiles} />
+      </div>
+      {browsing && <Shortcuts />}
+
+      {/* Solid background, not blur: the bar stays readable over the list when it sticks. */}
+      <div className="sticky top-0 z-10 -mx-4 flex flex-col gap-2 border-b border-border bg-background px-4 py-3 sm:-mx-6 sm:gap-3 sm:px-6">
         <div className="relative">
           <Search
             aria-hidden="true"
@@ -150,48 +331,60 @@ function ToolBrowserView({
                 onQueryChange("");
               }
             }}
-            aria-label="Search tools"
+            aria-label={t("Search tools")}
             aria-keyshortcuts="/ Control+K"
-            placeholder="Search tools (press / to focus)"
+            placeholder={t("Search tools (press / to focus)")}
             autoComplete="off"
             className="h-11 w-full rounded-md border border-border-strong bg-surface pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus-ring focus-visible:border-accent"
           />
         </div>
-        <CategoryFilter value={filter} onChange={onChange} counts={counts} />
+        <GroupFilter value={filter} onChange={onChange} counts={counts} />
         <p role="status" className="sr-only">
-          Showing {counts[filter]} {counts[filter] === 1 ? "tool" : "tools"}
+          {t("Showing {count} tool{s}", { count: counts[filter], s: counts[filter] === 1 ? "" : "s" })}
         </p>
       </div>
 
       {sections.length === 0 && (
         <div className="flex flex-col items-start gap-3 py-6">
           <p className="text-foreground">
-            No tool matches <span className="font-mono">&ldquo;{query}&rdquo;</span>
-            {filter !== "all" ? ` in ${CATEGORY_LABELS[filter]}` : ""}.
+            {tools.length === 0 ? (
+              t("No single tool takes all of these files together. Add fewer files, or files of one type.")
+            ) : query.trim() !== "" ? (
+              <>
+                {t("No tool matches")} <span className="font-mono">&ldquo;{query}&rdquo;</span>
+                {filter !== "all" ? " " + t("in {group}", { group: t(filterLabel(filter)) }) : ""}
+                {files.length > 0 ? " " + t("for this file") : ""}.
+              </>
+            ) : (
+              t("Nothing in {group} opens this file.", { group: t(filterLabel(filter)) })
+            )}
           </p>
           <button
             type="button"
             onClick={() => {
-              onQueryChange("");
-              onChange("all");
+              setFiles([]);
+              onReset();
             }}
             className="inline-flex h-11 items-center rounded-md border border-border-strong bg-surface px-4 text-sm font-medium text-foreground hover:border-accent hover:text-accent focus-ring"
           >
-            Show all tools
+            {t("Show all tools")}
           </button>
         </div>
       )}
 
-      {sections.map(({ category, tools }) => (
-        <section key={category} className="flex flex-col gap-4">
-          <h2 className="font-mono text-lg font-semibold text-foreground">
-            {CATEGORY_LABELS[category]}
-          </h2>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {sections.map(({ group, tools }) => (
+        <section key={group} className="flex flex-col gap-3">
+          <h2 className="font-mono text-base font-semibold text-foreground">{t(GROUP_LABELS[group])}</h2>
+          <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {tools.map((tool) => (
-              <ToolCard key={tool.slug} tool={tool} />
+              <ToolRow
+                key={tool.slug}
+                tool={tool}
+                pinned={pinned.includes(tool)}
+                onOpen={files.length > 0 ? () => setHandoff(files) : undefined}
+              />
             ))}
-          </div>
+          </ul>
         </section>
       ))}
     </>
@@ -203,11 +396,11 @@ function ToolBrowser() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const filter = parseCategoryFilter(searchParams.get(FILTER_PARAM));
+  const filter = parseGroupFilter(searchParams.get(FILTER_PARAM));
   // The box holds its own text so typing never waits on the router; the URL follows it.
   const [query, setQuery] = useState(searchParams.get(QUERY_PARAM) ?? "");
 
-  function writeUrl(nextFilter: CategoryFilterValue, nextQuery: string) {
+  function writeUrl(nextFilter: GroupFilterValue, nextQuery: string) {
     const params = new URLSearchParams();
     if (nextFilter !== "all") params.set(FILTER_PARAM, nextFilter);
     if (nextQuery.trim() !== "") params.set(QUERY_PARAM, nextQuery);
@@ -224,34 +417,40 @@ function ToolBrowser() {
         setQuery(next);
         writeUrl(filter, next);
       }}
+      onReset={() => {
+        setQuery("");
+        writeUrl("all", "");
+      }}
+      notice={<UpdateNotice />}
     />
   );
 }
 
 export default function Home() {
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-col gap-10 px-4 py-10 sm:px-6">
-      <header className="flex flex-col gap-3 pr-12 sm:pr-0">
-        <h1 className="font-mono text-2xl font-semibold text-foreground sm:text-3xl">
-          <span aria-hidden="true" className="text-accent">&gt;_ </span>
-          Local File Toolkit
-        </h1>
-        <p className="text-lg text-muted-foreground">
-          Everyday PDF, image and Office file tasks, done on your own machine.
-        </p>
-        <p className="max-w-2xl text-sm text-muted-foreground">
-          Most tools do all their work on this device: files are never uploaded anywhere. A few
-          hand the file to a program installed on this computer (Microsoft Office, LibreOffice
-          or Ghostscript). The file still never leaves it.
-        </p>
-        <UpdateNotice />
+    <main className="hud-grid min-h-dvh">
+      <header className="border-b border-border bg-surface">
+        <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-1 px-4 sm:px-6">
+          <p className="whitespace-nowrap font-mono text-sm font-semibold text-foreground">
+            <span aria-hidden="true" className="text-accent max-[23rem]:hidden">&gt;_ </span>
+            Local File Toolkit
+          </p>
+          <div className="-mr-3 flex shrink-0 items-center">
+            <SupportMenu className="max-sm:hidden" />
+            {/* The narrowest phones have no room for it here; every tool page still has it in the menu. */}
+            <SupportMenu compact className="max-[23rem]:hidden sm:hidden" />
+            <LanguageSwitch />
+            <ThemeToggle />
+          </div>
+        </div>
       </header>
-
-      {/* useSearchParams needs a Suspense boundary on a prerendered page. The fallback
-          is the same unfiltered grid, so first paint is not empty. */}
-      <Suspense fallback={<ToolBrowserView filter="all" onChange={() => {}} query="" onQueryChange={() => {}} />}>
-        <ToolBrowser />
-      </Suspense>
+      <div className="animate-fade-in mx-auto flex w-full max-w-6xl flex-col gap-7 px-4 pb-8 pt-8 sm:px-6 lg:pt-12">
+        {/* useSearchParams needs a Suspense boundary on a prerendered page. The fallback
+            is the same unfiltered grid, so first paint is not empty. */}
+        <Suspense fallback={<ToolBrowserView filter="all" onChange={() => {}} query="" onQueryChange={() => {}} onReset={() => {}} />}>
+          <ToolBrowser />
+        </Suspense>
+      </div>
     </main>
   );
 }
