@@ -1,6 +1,6 @@
 # Local File Toolkit
 
-Kumpulan 30 tools buat ngurusin PDF, gambar, dan dokumen Office yang jalan di komputermu sendiri. Nggak perlu akun, nggak ada upload, nggak ada batas pemakaian.
+Kumpulan 32 tools buat ngurusin PDF, gambar, dan dokumen Office yang jalan di komputermu sendiri. Nggak perlu akun, nggak ada upload, nggak ada batas pemakaian.
 
 Kalau pakai iLovePDF atau Smallpdf, file kamu dikirim dulu ke server mereka. Di sini nggak begitu. Sebagian besar tools jalan langsung di browser. Beberapa lainnya memanggil program yang sudah terpasang di komputermu (Microsoft Office, LibreOffice, Ghostscript), tapi tetap di komputer yang sama. File-nya nggak pernah keluar.
 
@@ -25,17 +25,22 @@ Kalau pakai iLovePDF atau Smallpdf, file kamu dikirim dulu ke server mereka. Di 
 - [Kalau ada masalah](#kalau-ada-masalah)
 - [Buat developer](#buat-developer)
 - [Soal privasi](#soal-privasi)
+- [Dukung project ini](#dukung-project-ini)
 - [Lisensi](#lisensi)
 
 ## Daftar tools
 
-**PDF**: Merge PDF, Split PDF, Delete pages, Replace pages, Reorder pages, Rotate PDF, Crop PDF, Page numbers, Watermark PDF, Redact PDF, Sign PDF, Fill PDF form, Compare PDFs, PDF Properties, Edit PDF properties, Make PDF searchable (OCR), Compress PDF, Protect or unlock PDF.
+**Edit dan tandai**: Edit PDF (ubah, geser, atau hapus teks, tambah teks, gambar, stabilo, dan bentuk), Watermark PDF, Fill PDF form, Page numbers, Sign PDF, Redact PDF.
 
-**Gambar**: Compress image, Resize image, Crop image, Remove image metadata.
+**Halaman**: Merge PDF, Split PDF, Delete pages, Replace pages, Rotate PDF, Reorder pages, Pages per sheet (termasuk booklet), Crop PDF.
 
-**Konversi**: Images to PDF, PDF to images, Convert image format, Extract images, Extract text, Office to PDF, PDF to Word.
+**Konversi dan kompres**: Make PDF searchable (OCR), Extract text, Compress PDF, PDF to images, Images to PDF, Office to PDF, PDF to Word, Extract images.
 
-**Utilitas**: Batch rename.
+**Proteksi dan info**: PDF Properties, Protect or unlock PDF, Edit PDF properties, Compare PDFs.
+
+**Gambar**: Compress image, Resize image, Convert image format, Remove image metadata, Crop image.
+
+**File**: Batch rename.
 
 ## Instalasi dan cara menjalankan
 
@@ -211,15 +216,28 @@ npm run build
 
 ## Cara pakai tools-nya
 
-Langkahnya sama di semua sistem operasi.
+Langkahnya sama di semua sistem operasi. Aplikasinya tersedia dalam bahasa Inggris dan Indonesia: klik **EN / ID** di sebelah tombol tema buat menggantinya. Nama tombol di README ini memakai versi Inggris.
 
-1. Buka halaman utama. Cari tools lewat kolom search (tekan `/` atau `Ctrl+K` biar langsung bisa ngetik, di macOS bisa juga `Cmd+K`), atau filter per kategori: PDF, Image, Convert, Files.
-2. Klik kartu tools yang kamu mau.
+1. Buka halaman utama. Bingung mau pakai tools yang mana? Drop file-nya di mana saja di halaman itu, nanti yang tampil cuma tools yang bisa membukanya. Bisa juga cari tools lewat kolom search (tekan `/` atau `Ctrl+K` biar langsung bisa ngetik, di macOS bisa juga `Cmd+K`), atau filter per kelompok, misalnya Edit and mark atau Pages. Di halaman tools, daftar lengkapnya ada di sisi kiri (di HP, lewat tombol menu).
+2. Klik kartu tools yang kamu mau. Tools yang sering dipakai bisa disematkan lewat ikon pin di pojok kartunya.
 3. Drag and drop file ke area yang tersedia, atau klik area itu buat pilih file.
 4. Atur opsinya kalau ada. Kalau tombol utama masih mati, lihat teks kecil di sebelahnya. Di situ tertulis apa yang kurang, misalnya "Add at least 2 PDFs to merge."
-5. Klik tombol utamanya. Progress bar menampilkan persentase dan sudah berapa detik berjalan. Kalau filenya banyak, kelihatan juga file mana yang lagi diproses.
+5. Klik tombol utamanya. Progress bar menampilkan persentase dan sudah berapa detik berjalan. Kalau filenya banyak, kelihatan juga file mana yang lagi diproses. Berubah pikiran? Klik **Cancel**, file dan pilihanmu tetap ada.
 6. Di layar hasil, kamu bisa ganti nama file dulu (ekstensinya tetap), lalu klik **Download**. Kalau hasilnya banyak, pakai **Download all as ZIP**.
-7. Hasilnya bisa langsung dipakai di tools lain lewat **Use in another tool**, jadi nggak perlu download dan upload ulang. Mau mulai dari awal? Klik **Start over**.
+7. Hasilnya bisa langsung dipakai di tools lain lewat **Use in another tool**, jadi nggak perlu download dan upload ulang. Hasilnya kurang pas? **Change options** (atau **Back to editing**) membawa kamu balik tanpa perlu memasukkan file lagi. Mau mulai dari awal? Klik **Start over**.
+
+### Edit PDF: apa yang bisa dan nggak bisa
+
+- Klik teks buat memilih, double click buat mengubah kata-katanya, drag buat menggeser. Font, ukuran, warna, tebal, miring, dan perataan diatur di panel kanan.
+- Kalau huruf yang kamu ketik ada di font bawaan PDF-nya, hasilnya pakai font yang sama. Kalau nggak ada, aplikasi memakai font pengganti yang lebar hurufnya setara, dan memberi tahu kamu.
+- Gambar dan bentuk yang sudah ada di PDF juga bisa dipilih, digeser, diubah ukurannya lewat sudutnya, atau dihapus. Data gambarnya nggak dikompres ulang, jadi kualitasnya tetap. Garis dan bentuk yang saling menempel dianggap satu gambar (misalnya garis tabel atau grafik). Teks di atasnya terpisah, jadi nggak ikut bergeser.
+- Teks menyesuaikan baris di dalam paragrafnya sendiri. Paragraf di bawahnya nggak ikut terdorong, dan teks nggak mengalir ke halaman berikutnya. Kalau perubahannya besar, pakai bagian **Bigger changes: edit in Word** di halaman yang sama (butuh Microsoft Word di Windows).
+- PDF hasil scan isinya satu gambar besar, jadi tulisannya nggak bisa diubah. Klik gambarnya dulu kalau mau menggesernya. Kamu tetap bisa menambah teks, gambar, dan bentuk di atasnya.
+- Jangan pakai kotak dari Edit PDF buat menutupi data rahasia, karena teks di bawahnya masih ada. Pakai **Redact PDF**.
+
+### File besar
+
+Nggak ada batas ukuran file. Kalau file-nya besar (di atas 50 atau 100 MB, tergantung tools-nya), aplikasi menampilkan peringatan, tapi kamu tetap bisa lanjut. Batas sebenarnya adalah memori komputermu dan browser: file dibaca utuh ke memori, jadi file yang terlalu besar bisa bikin tab berhenti merespons. Batas jumlah file per proses tetap ada.
 
 ## Program tambahan (opsional)
 
@@ -252,6 +270,8 @@ Dua tools ini membuka file kamu di Word, Excel, atau PowerPoint yang terpasang, 
 Aplikasi akan nyari LibreOffice di lokasi default tiap OS, lalu nyari `soffice` di `PATH`. Kalau kamu install di tempat lain, salin [.env.local.example](.env.local.example) jadi `.env.local`, lalu isi `LIBREOFFICE_PATH` dengan path lengkap ke file `soffice`.
 
 ### Ghostscript
+
+Protect or unlock PDF menyalin gambar tanpa mengubah kualitasnya. Compress PDF memang mengecilkan gambar, karena itu tujuannya.
 
 | OS | Cara install |
 |----|--------------|
@@ -290,11 +310,12 @@ Kalau kamu menjalankan dari source code dengan production build (`npm run build`
 | `npm run build` | Production build (sekalian cek lint dan type) |
 | `npm run start` | Jalankan hasil production build |
 | `npm run lint` | Jalankan ESLint saja |
+| `npm test` | Jalankan test otomatis di `tests/` (butuh Node.js 22.18 ke atas) |
 | `npm run electron:run` | Jalankan versi desktop tanpa install |
 | `npm run electron:dir` | Build folder aplikasi desktop tanpa installer |
 | `npm run electron:build` | Build installer Windows ke `dist-electron/` |
 
-`npm install` juga menyalin dua file yang dibutuhkan saat runtime ke `public/`, yaitu `pdf.worker.min.mjs` (buat render PDF) dan `browser-image-compression.js` (buat compress gambar). Kalau muncul error `Setting up fake worker failed`, jalankan `npm install` sekali lagi.
+`npm install` juga menyiapkan file yang dibutuhkan saat runtime di `public/`, di antaranya `pdf.worker.min.mjs` (buat render PDF), `browser-image-compression.js` (buat compress gambar), dan folder `edit-fonts/` (font pengganti buat Edit PDF). Kalau muncul error `Setting up fake worker failed`, jalankan `npm install` sekali lagi.
 
 ### Build installer Windows sendiri
 
@@ -312,10 +333,12 @@ Aplikasi desktop ini belum bisa update sendiri. Tiap ada versi baru, naikkan `ve
 ### Struktur project
 
 - `src/lib/tools.ts`: satu-satunya sumber daftar tools. Grid di halaman utama dan setiap halaman tools membaca dari sini.
-- `src/lib/pdf/`, `src/lib/image/`: logika pemrosesan file, terpisah dari tampilan.
-- `src/app/tools/<slug>/page.tsx`: satu halaman per tools, pakai layout `ToolShell` dan state machine `useToolRun`.
+- `src/lib/pdf/`, `src/lib/image/`: logika pemrosesan file, terpisah dari tampilan. Mesin Edit PDF ada di `src/lib/pdf/edit/`.
+- `src/app/tools/<slug>/page.tsx`: satu halaman per tools, pakai layout `ToolShell` dan state machine `useToolRun`. Sidebar-nya di `src/components/AppShell.tsx`.
+- `src/lib/i18n-id.ts`: semua teks aplikasi dalam bahasa Indonesia, dengan teks Inggris sebagai kuncinya. Menambah teks baru di layar? Bungkus dengan `t("...")`, lalu tulis terjemahannya di sini. Kalau lupa, TypeScript yang mengingatkan.
 - `src/app/api/`: route buat tools yang jalan di sisi server.
 - `src/lib/libreoffice.ts`, `src/lib/ghostscript.ts`, `src/lib/word.ts`, `src/lib/office-pdf.ts`: deteksi dan pemanggilan program eksternal.
+- `tests/`: test otomatis, terutama untuk memastikan isi yang dihapus atau disensor benar-benar hilang dari file hasil.
 - `electron/`, `scripts/`: wrapper aplikasi desktop dan script buat build installer.
 
 ## Soal privasi
@@ -325,6 +348,10 @@ Tools yang jalan di browser (`mode: "client"` di `src/lib/tools.ts`) nggak mengi
 Tools sisi server cuma mengirim file ke route `/api/...` di `localhost`. Server menghapus folder kerja sementaranya begitu selesai menjawab, termasuk kalau terjadi error.
 
 Aplikasi desktop punya satu pengecualian: ia menanyakan ke GitHub (`api.github.com`) apakah ada versi baru, paling sering sekali setiap beberapa jam, lalu menampilkan banner kalau ada. Isi file-mu nggak ikut terkirim, tapi GitHub bisa melihat alamat IP-mu seperti pada permintaan web biasa. Aplikasi nggak mengunduh atau memasang apa pun sendiri. Mau mematikannya? Klik **Turn off update check** di halaman utama, dan setelah itu aplikasi nggak menghubungi GitHub sama sekali. Versi web dan dev server nggak melakukan pengecekan ini.
+
+## Dukung project ini
+
+Aplikasi ini gratis dan tanpa iklan. Kalau kebantu, kamu bisa kirim dukungan lewat [halaman ini](https://tako.id/azsa_nrd), atau kasih star di GitHub.
 
 ## Lisensi
 

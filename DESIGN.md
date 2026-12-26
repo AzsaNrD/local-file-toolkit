@@ -40,8 +40,9 @@ raw colors. Ratios were measured with the antislop contrast checker.
 Why these colors: cyan is the readout color of terminals and instrument
 displays, which fits a precision tool. Danger is neon pink so it never
 competes with the cyan accent. Accent is used for primary actions, active and
-hover edges, tool icons (on the home cards and beside each tool page title), the `>_`
-mark, the progress bar and the check mark on a finished result. Nothing else.
+hover edges, tool icons (on the home rows, the shortcut links and beside each tool page
+title), the current tool in the sidebar, the selected page or drawing tool, the `>_` mark, the cup on the Support button, the progress bar, a pinned tool's pin, the info mark on notices and
+the check mark on a finished result. Nothing else.
 
 Dark is the default because this is a developer-style utility used in long
 sessions, not because dark looks "tech". Light mode is a fully working
@@ -86,10 +87,14 @@ against the flat `--background` / `--surface` values.
 ## Motion
 
 Decorative animation is off. Motion exists only for state changes: hover and focus
-color or border (under 200 ms), a 1px press on buttons, progress width, the result
-panel easing in once a run finishes (160 ms fade and 6px rise), the indeterminate
-progress segment sweeping across its track, thumbnail rotation preview. No glitch, no
-scanline sweep, no scroll reveal. `prefers-reduced-motion` turns transitions and
+color or border (under 200 ms), a 1px press on buttons, progress width, the indeterminate
+progress segment sweeping across its track, thumbnail rotation preview, the Support
+cup steaming on hover. Things that open or arrive ease in instead of
+snapping (owner's request): a page fades in; panels, results, error messages, file rows
+and menus fade and rise 6px; a dialog fades, rises and leaves the same way; the phone menu
+slides in from its edge; the enlarged preview fades and grows slightly. Entrances take
+180 to 220 ms, exits 140 to 150 ms. Nothing waits for them, and nothing loops.
+No glitch, no scanline sweep, no scroll reveal. `prefers-reduced-motion` turns transitions and
 animation off; the progress bar then shows a static fill.
 
 ## Interaction and accessibility (unchanged)
@@ -102,11 +107,46 @@ animation off; the progress bar then shows a static fill.
 
 ## Composition
 
-- Home: tool cards grouped PDF / Image / Convert, 1/2/3 column grid, generated
-  from the `TOOLS` registry. A sticky category filter
-  (All / PDF / Image / Convert) narrows the grid; the chosen filter is filled with
-  the accent, the rest are outlined. Tool pages carry a `Switch tool` menu next
-  to the back link. Header carries the `>_ Local File Toolkit` mark.
+- Home: tools as compact rows in six groups named after the job (Edit and mark,
+  Pages, Convert and compress, Protect and inspect, Images, Files), 1/2/3 columns,
+  generated from the `TOOLS` registry. Every row has the same size. A sticky group filter
+  narrows the list; the chosen filter is filled with the accent, the rest are
+  outlined. On a phone the filter is one row that slides sideways, so the bar that sticks
+  stays low. A thin bar on top carries the `>_ Local File Toolkit` mark, Support, the
+  language switch and the theme switch.
+- Tool pages have a sidebar with every tool, a search box and the theme switch.
+  The current tool is marked by an edge, a fill and the accent color, never color
+  alone. It folds to icons, and below 1024px it becomes a menu behind a button.
+- A tool that works on something visible splits in two from 1024px: the page or
+  picture on the left, the settings on the right. The main button sticks to the
+  bottom of the settings, so it is on screen at every height. Below 1024px the
+  preview sits above the settings.
+- Home opens with one sentence on what the toolkit does beside a drop box of the same
+  height (stacked below 1024px): a file dropped anywhere on the page narrows the
+  rows to the tools that can open it, and the chosen tool receives the file.
+  Below it sit two rows of small links, Pinned and Recent. Both rows appear only
+  once there is something in them, and step aside while searching or filtering.
+- A pinned row shows a filled accent pin; the accent marks a state here, the
+  same way it marks the chosen filter. On a mouse the unpinned pin shows on hover.
+- Results offer two ways back: `Change options` (or `Back to editing`) keeps
+  the files and choices, `Start over` clears them.
+- A step that throws work away asks in the app's own dialog, never the browser's alert:
+  the safe answer is outlined, first and focused; the other says what is lost and is the
+  one place a filled danger button appears in a dialog. Closing or reloading the tab is the
+  exception, because browsers only allow their own question there. The browser's Back and
+  Forward buttons are asked about in the app's dialog too, where the browser allows it.
+- Drawing tools carry their name under the icon, because a pen, a marker and a line are too
+  easy to mix up as icons alone. On a phone they are one sliding row.
+- Scrollbars are a thin handle without a track or arrows, and an area shows its own only
+  while the pointer or the keyboard is in it. From 1024px a workspace fits the window, so
+  only the parts that hold more than they show have one.
+- The language switch shows both codes, `EN / ID`, with the current one in the accent color
+  and bold. It names itself in the language it switches to. Indonesian text is informal
+  (`kamu`), short, and keeps `file`, `password` and `link` instead of rarer translations.
+- Support sits beside the theme switch (home header, sidebar, phone menu) and opens a
+  small dialog with two links: the owner's support page and GitHub. Its cup stands for a
+  thank-you and neither text nor icon names the service, which may change. It never opens by itself and nothing asks for money after a
+  finished run.
 - Every tool page shares `ToolShell`: Files, Options, Action, Progress, Result.
   The repetition is deliberate: a toolkit of small tools benefits from muscle
   memory.
@@ -117,8 +157,8 @@ animation off; the progress bar then shows a static fill.
 technical user, in a restrained HUD language.
 
 - **ENERGY: 2** (a clear identity from color, type and grid, but a tool, not a pitch)
-- **RHYTHM: 1-2** (the shared `ToolShell` is uniform on purpose; the home grid may vary)
-- **MOTION: 1** (state transitions under 200 ms only)
+- **RHYTHM: 1-2** (the shared `ToolShell` is uniform on purpose; the home list may vary)
+- **MOTION: 1** (state changes only, 220 ms at most)
 
 Owner-chosen direction elements that touch named antislop patterns (R-37):
 neon accent (R-01), background grid (R-07), monospace headings (R-06) and
